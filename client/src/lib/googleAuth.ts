@@ -15,6 +15,7 @@ import { auth, googleProvider, db, ref, get, set, popupResolver } from "./fireba
 import { GoogleAuthProvider, signInWithPopup, signInWithCredential } from "firebase/auth";
 import { syncFromFirebase, immediateSyncToFirebase } from "./firebaseSync";
 import { isNativePlatform } from "./platform";
+import { getReadingStreak } from "./readingReminders";
 
 export type LinkResult = 
   | { success: true; type: "linked"; message: string }
@@ -160,7 +161,9 @@ async function handleCredentialConflict(error: any, oldAnonymousUid: string): Pr
         avatar: anonData.profile?.avatar || "😎",
         groupCode,
         xp: anonData.stats?.totalXP || 0,
-        streak: anonData.dailyStreak?.currentStreak || 0,
+        // Leaderboard-facing streak is the canonical READING streak, not the
+        // login ledger (anonData.dailyStreak) — see getReadingStreak.
+        streak: getReadingStreak(),
         chaptersRead: anonData.chaptersRead ? Object.values(anonData.chaptersRead as Record<string, number[]>).reduce((sum: number, arr: number[]) => sum + arr.length, 0) : 0,
         quizTotal: anonData.stats?.quizTotal || 0,
         quizCorrect: anonData.stats?.quizCorrect || 0,

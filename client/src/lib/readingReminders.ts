@@ -1,4 +1,4 @@
-// Evening reading reminders (제자반 6pm/8pm 리마인드)
+// Evening reading reminders (6pm/8pm reading reminders)
 // Native (iOS app): device-local scheduled notifications via @capacitor/local-notifications.
 //   Free, no server, no FCM. Works offline.
 // Web/PWA: no reliable scheduled push -> in-app evening banner instead (see Home.tsx).
@@ -37,8 +37,7 @@ export function isNativeApp(): boolean {
   }
 }
 
-/** Call when a chapter is finished. Keeps a deduped list of local dates (last 90 days). */
-export function recordChapterReadToday(): void {
+/** Call when a chapter is finished. Keeps a deduped list of local dates (last 90 days). */export function recordChapterReadToday(): void {
   try {
     const t = todayKey();
     let arr = safeParse<string[]>(READ_DATES_KEY, []);
@@ -56,34 +55,35 @@ export function recordChapterReadToday(): void {
   }
 }
 
-/** Singapore 기준 오늘 날짜 키 (챌린지용) */
-function sgTodayKey(): string {
+/**
+ * Consecutive days with a chapter read (Duolingo-style: if today isn't
+ * read yet, count the streak through yesterday).
+ * Single source of truth for the "🔥 streak" shown across the app
+ * (home badge, Daily Bonus modal, leaderboard sync).
+ * This replaces the old split where the home badge showed the *login*
+ * streak (teensBibleDailyStreak) while the reading streak was shown
+ * elsewhere — two different numbers for what looked like one 🔥.
+ */
+export function getReadingStreak(): number {
   try {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Singapore",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date());
+    const dates = new Set(safeParse<string[]>(READ_DATES_KEY, []));
+    if (!(dates instanceof Set) || dates.size === 0) return 0;
+    let streak = 0;
+    const d = new Date();
+    // Today not read yet → the streak runs through yesterday.
+    if (!dates.has(todayKey(d))) d.setDate(d.getDate() - 1);
+    while (dates.has(todayKey(d)) && streak < 365) {
+      streak++;
+      d.setDate(d.getDate() - 1);
+    }
+    return streak;
   } catch {
-    return todayKey();
+    return 0;
   }
 }
 
 /** "Today's reading done" = chapter finished today OR quiz taken today. */
 export function isTodayReadingDone(): boolean {
-  // 챌린지 참가자(학생 + 함께 읽는 리더)는 챌린지 완료 기준으로 알림을 판단
-  try {
-    const raw = localStorage.getItem("teensChallengeParticipation");
-    if (raw) {
-      const p = JSON.parse(raw);
-      if (p && (p.role === "student" || p.reading === true)) {
-        return localStorage.getItem(`challengeDayDone_${sgTodayKey()}`) === "1";
-      }
-    }
-  } catch {
-    /* ignore */
-  }
   try {
     const t = todayKey();
     const dates = safeParse<string[]>(READ_DATES_KEY, []);

@@ -1044,22 +1044,22 @@ export default function Profile() {
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-base font-bold tb-gold-text">🏆 Badges</h3>
         </div>
-        <div className="relative">
-          <div className="flex gap-3 overflow-x-auto pb-2 -mx-4 px-4">
-            {badges.map((badge) => {
-              const earned = badge.condition(chaptersRead, totalXP);
-              return (
-                <div key={badge.name} className="flex flex-col items-center min-w-[70px]">
-                  <div className={`tb-medallion${earned ? '' : '-dim'} w-14 h-14 text-2xl`}>
-                    {badge.icon}
-                  </div>
-                  <p className="text-white text-[10px] font-medium mt-1 text-center">{badge.name}</p>
-                  <p className="text-gray-500 text-[8px] text-center">{badge.desc}</p>
+        {/* Badges — grid, not a horizontal scroll: the old
+            `flex overflow-x-auto` row cut the last badge ("Collector")
+            in half at the screen edge, with a fade gradient hiding it. */}
+        <div className="grid grid-cols-3 gap-3">
+          {badges.map((badge) => {
+            const earned = badge.condition(chaptersRead, totalXP);
+            return (
+              <div key={badge.name} className="flex flex-col items-center">
+                <div className={`tb-medallion${earned ? '' : '-dim'} w-14 h-14 text-2xl`}>
+                  {badge.icon}
                 </div>
-              );
-            })}
-          </div>
-          <div className="pointer-events-none absolute inset-y-0 -right-4 w-10 bg-gradient-to-l from-black/60 to-transparent" />
+                <p className="text-white text-[10px] font-medium mt-1 text-center">{badge.name}</p>
+                <p className="text-gray-500 text-[8px] text-center">{badge.desc}</p>
+              </div>
+            );
+          })}
         </div>
       </div>
 

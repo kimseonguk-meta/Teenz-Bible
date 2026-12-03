@@ -1,7 +1,8 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { queuedToast } from "@/lib/toastQueue";
 import { safeParseJSON, safeParseRaw } from "@/lib/safeStorage";
 import { toLocalDateKey } from "@/lib/utils";
+import { getReadingStreak } from "@/lib/readingReminders";
 import {
   Dialog,
   DialogContent,
@@ -13,14 +14,33 @@ import {
 // Awards bonus gems for consecutive daily logins.
 // Streak milestones: Day 3 = +5, Day 7 = +15, Day 14 = +30, Day 30 = +50
 // Daily login (non-milestone) = +2 gems
+//
+// DISPLAYED streak vs LOGIN ledger (P0 fix, Nov 2026):
+// The number this modal shows — and the number the home badge shows — is
+// the canonical *reading* streak (getReadingStreak: consecutive days with
+// a chapter read). The login ledger below (teensBibleDailyStreak) only
+// gates the once-per-day gem claim; it is no longer displayed anywhere,
+// because the login streak and the reading streak are different numbers
+// and showing both as "🔥 streak" made the app contradict itself
+// (badge 🔥1 vs "2 day streak" vs popup "1 Day Streak").
+// Milestones are awarded on the READING streak, with an awarded-list guard
+// (a reading streak can stay at 7 across days when the user doesn't read,
+// so a milestone must be paid once, not once per claim).
 
 const STREAK_KEY = "teensBibleDailyStreak";
+
+// Set once a claim has been made in this page load. Module state survives
+// component remounts, so a remount (or a second claim trigger) can never
+// claim twice / show the modal twice in one session.
+let claimedThisSession = false;
 
 export interface StreakData {
   currentStreak: number;
   lastClaimDate: string; // YYYY-MM-DD
   totalDaysClaimed: number;
   longestStreak: number;
+  /** Milestone days already paid (reading-streak milestones are paid once). */
+  awardedMilestones?: number[];
 }
 
 const MILESTONES = [
@@ -46,13 +66,14 @@ export function getStreakData(): StreakData {
 
 export function saveStreakData(data: StreakData) {
   localStorage.setItem(STREAK_KEY, JSON.stringify(data));
-  // Also update teensBible.streak for leaderboard sync
+  // teensBible.streak is the leaderboard-facing streak: it holds the
+  // canonical READING streak (single source of truth), not the login count.
   try {
     const teensBible = safeParseJSON<any>("teensBible", {});
-    teensBible.streak = data.currentStreak;
+    teensBible.streak = getReadingStreak();
     localStorage.setItem("teensBible", JSON.stringify(teensBible));
   } catch {}
-  window.dispatchEvent(new CustomEvent("streak-changed", { detail: data.currentStreak }));
+  window.dispatchEvent(new CustomEvent("streak-changed", { detail: getReadingStreak() }));
 }
 
 function addGemsDirectly(amount: number) {
@@ -69,14 +90,15 @@ function canClaimToday(): boolean {
   return data.lastClaimDate !== getToday();
 }
 
-function claimDailyBonus(): { streakData: StreakData; gemsEarned: number; isMilestone: boolean; milestoneDay?: number } {
+function claimDailyBonus(): { streakData: StreakData; displayStreak: number; gemsEarned: number; isMilestone: boolean; milestoneDay?: number } {
   const data = getStreakData();
   const today = getToday();
   const yesterday = getYesterday();
 
-  // Already claimed today
-  if (data.lastClaimDate === today) {
-    return { streakData: data, gemsEarned: 0, isMilestone: false };
+  // Already claimed today — or already claimed once this page load
+  // (a remount must never claim twice / show the modal twice).
+  if (data.lastClaimDate === today || claimedThisSession) {
+    return { streakData: data, displayStreak: getReadingStreak(), gemsEarned: 0, isMilestone: false };
   }
 
   // Continue streak if last claim was yesterday
@@ -91,14 +113,21 @@ function claimDailyBonus(): { streakData: StreakData; gemsEarned: number; isMile
   data.totalDaysClaimed += 1;
   data.longestStreak = Math.max(data.longestStreak, data.currentStreak);
 
-  // Check milestone
-  const milestone = MILESTONES.find(m => m.day === data.currentStreak);
+  // Milestones are paid on the READING streak (the number the modal shows),
+  // not on the login count — and each milestone is paid once ever.
+  const displayStreak = getReadingStreak();
+  const awarded = Array.isArray(data.awardedMilestones) ? data.awardedMilestones : [];
+  const milestone = MILESTONES.find(m => m.day === displayStreak && !awarded.includes(m.day));
   const gemsEarned = milestone ? milestone.gems : 2;
+  if (milestone) {
+    data.awardedMilestones = [...awarded, milestone.day];
+  }
 
+  claimedThisSession = true;
   saveStreakData(data);
   addGemsDirectly(gemsEarned);
 
-  return { streakData: data, gemsEarned, isMilestone: !!milestone, milestoneDay: milestone?.day };
+  return { streakData: data, displayStreak, gemsEarned, isMilestone: !!milestone, milestoneDay: milestone?.day };
 }
 
 // ─── DailyBonus Component ────────────────────────────────────
@@ -106,14 +135,20 @@ export default function DailyBonus() {
   const [showModal, setShowModal] = useState(false);
   const [claimResult, setClaimResult] = useState<{
     streakData: StreakData;
+    displayStreak: number;
     gemsEarned: number;
     isMilestone: boolean;
     milestoneDay?: number;
   } | null>(null);
-  const linkingGuardRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Single claim trigger: on app open (2s delay). There used to be a second
+  // trigger — the "auth-linking-ended" listener re-claimed after sign-in
+  // linking — which could fire the modal a second time on another screen
+  // (the reported "popup appeared again on Feedback"). It is removed:
+  // the mount timer's isLinking check below already delays the claim while
+  // the linking overlay is active, and claimDailyBonus itself is guarded
+  // once-per-session at module level, so no second trigger can re-claim.
   useEffect(() => {
-    // Check if we can claim on app open (small delay to avoid blocking initial render)
     const scheduleClaim = (extraDelay = 0) => {
       const timer = setTimeout(() => {
         // Guard: if auth linking overlay active, delay 2s extra
@@ -121,7 +156,7 @@ export default function DailyBonus() {
           !!document.querySelector('[data-auth-linking="true"]');
         if (isLinking) {
           // Delay milestone by 2s
-          const t2 = setTimeout(() => {
+          setTimeout(() => {
             if (canClaimToday()) {
               const result = claimDailyBonus();
               if (result.gemsEarned > 0) {
@@ -131,7 +166,6 @@ export default function DailyBonus() {
               }
             }
           }, 2000);
-          linkingGuardRef.current = t2;
           return;
         }
 
@@ -151,34 +185,8 @@ export default function DailyBonus() {
 
     const timer = scheduleClaim(0);
 
-    // Listen for linking events to queue milestone
-    const onLinkingStarted = () => {
-      // If modal already open, close temporarily? Keep open but linking overlay has higher z
-      if (linkingGuardRef.current) clearTimeout(linkingGuardRef.current);
-    };
-    const onLinkingEnded = () => {
-      // If we had deferred, try again after 500ms
-      if (canClaimToday() && !showModal) {
-        const t = setTimeout(() => {
-          const result = claimDailyBonus();
-          if (result.gemsEarned > 0) {
-            setClaimResult(result);
-            setShowModal(true);
-            window.dispatchEvent(new CustomEvent("teensBibleDataChanged"));
-          }
-        }, 800);
-        linkingGuardRef.current = t;
-      }
-    };
-
-    window.addEventListener("auth-linking-started", onLinkingStarted);
-    window.addEventListener("auth-linking-ended", onLinkingEnded);
-
     return () => {
       clearTimeout(timer);
-      if (linkingGuardRef.current) clearTimeout(linkingGuardRef.current);
-      window.removeEventListener("auth-linking-started", onLinkingStarted);
-      window.removeEventListener("auth-linking-ended", onLinkingEnded);
     };
   }, []);
 
@@ -203,8 +211,10 @@ export default function DailyBonus() {
     };
   }, []);
 
-  const streakData = claimResult?.streakData || getStreakData();
-  const nextMilestone = MILESTONES.find(m => m.day > streakData.currentStreak);
+  // The number shown is the canonical READING streak (displayStreak), not
+  // the login ledger's currentStreak — see the header comment.
+  const displayStreak = claimResult?.displayStreak ?? getReadingStreak();
+  const nextMilestone = MILESTONES.find(m => m.day > displayStreak);
 
   return (
     <Dialog open={showModal} onOpenChange={setShowModal}>
@@ -223,10 +233,10 @@ export default function DailyBonus() {
               : "🔥"}
           </div>
 
-          {/* Streak count */}
+          {/* Streak count — canonical reading streak */}
           <div className="text-center">
-            <p className="text-3xl font-bold text-white">{streakData.currentStreak} Day{streakData.currentStreak !== 1 ? "s" : ""}</p>
-            <p className="text-gray-400 text-sm mt-1 leading-relaxed">Streak</p>
+            <p className="text-3xl font-bold text-white">{displayStreak} Day{displayStreak !== 1 ? "s" : ""}</p>
+            <p className="text-gray-400 text-sm mt-1 leading-relaxed">Reading streak</p>
           </div>
 
           {/* Gems earned */}
@@ -241,8 +251,8 @@ export default function DailyBonus() {
             <p className="text-gray-400 text-xs text-center">Upcoming Milestones</p>
             <div className="flex justify-between gap-1">
               {MILESTONES.map((m) => {
-                const reached = streakData.currentStreak >= m.day;
-                const current = streakData.currentStreak === m.day;
+                const reached = displayStreak >= m.day;
+                const current = displayStreak === m.day;
                 return (
                   <div
                     key={m.day}
@@ -270,7 +280,7 @@ export default function DailyBonus() {
           {/* Next milestone hint */}
           {nextMilestone && (
             <p className="text-gray-500 text-xs text-center leading-relaxed line-clamp-2">
-              {nextMilestone.day - streakData.currentStreak} more day{nextMilestone.day - streakData.currentStreak !== 1 ? "s" : ""} until +{nextMilestone.gems}💎 bonus!
+              {nextMilestone.day - displayStreak} more day{nextMilestone.day - displayStreak !== 1 ? "s" : ""} until +{nextMilestone.gems}💎 bonus!
             </p>
           )}
         </div>

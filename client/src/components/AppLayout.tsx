@@ -14,12 +14,6 @@ const navItems = [
     match: (p: string) => p === "/bible" || p.startsWith("/bible/"),
   },
   {
-    path: "/challenge",
-    label: "Challenge",
-    icon: "challenge",
-    match: (p: string) => p.startsWith("/challenge"),
-  },
-  {
     path: "/leaderboard",
     label: "Ranking",
     icon: "ranking",

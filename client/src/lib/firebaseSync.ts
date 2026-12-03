@@ -19,6 +19,8 @@
 
 import { db, ref, get, set, update, remove, serverTimestamp, auth, deleteUser } from "./firebase";
 import { safeParseJSON } from "./safeStorage";
+import { getReadingStreak } from "./readingReminders";
+import { toLocalDateKey } from "./utils";
 
 // ─── Types ──────────────────────────────────────────────────────
 interface UserDataSnapshot {
@@ -229,12 +231,21 @@ function applyDataToLocal(data: UserDataSnapshot) {
     });
   }
 
-  // Daily streak
+  // Daily streak (login ledger — gates the once-per-day gem claim only).
+  // A server restore must NOT rewind a same-day claim made on this device:
+  // if the local ledger says "claimed today" and the server copy says
+  // otherwise, the local record wins (a restore re-claiming the day was one
+  // of the duplicate-bonus paths).
   if (data.dailyStreak) {
-    localStorage.setItem("teensBibleDailyStreak", JSON.stringify(data.dailyStreak));
-    // Also update teensBible.streak for leaderboard
+    const localStreak = safeParseJSON<{ currentStreak: number; lastClaimDate: string; totalDaysClaimed: number; longestStreak: number }>("teensBibleDailyStreak", { currentStreak: 0, lastClaimDate: "", totalDaysClaimed: 0, longestStreak: 0 });
+    const localClaimedToday = localStreak.lastClaimDate === toLocalDateKey(new Date());
+    if (!localClaimedToday) {
+      localStorage.setItem("teensBibleDailyStreak", JSON.stringify(data.dailyStreak));
+    }
+    // teensBible.streak is leaderboard-facing: it holds the canonical
+    // READING streak (single source of truth), not the login count.
     const teensBible = safeParseJSON<any>("teensBible", {});
-    teensBible.streak = data.dailyStreak.currentStreak;
+    teensBible.streak = getReadingStreak();
     localStorage.setItem("teensBible", JSON.stringify(teensBible));
   }
 }
@@ -274,7 +285,7 @@ export async function syncToFirebase(): Promise<boolean> {
       avatar: data.profile.avatar,
       groupCode,
       xp: data.stats.totalXP,
-      streak: data.dailyStreak?.currentStreak || 0,
+      streak: getReadingStreak(),
       chaptersRead: Object.values(data.chaptersRead).reduce((sum, arr) => sum + arr.length, 0),
       quizTotal: data.stats.quizTotal,
       quizCorrect: data.stats.quizCorrect,
@@ -556,7 +567,7 @@ async function smartSyncToFirebase(): Promise<boolean> {
       avatar: localData.profile.avatar,
       groupCode,
       xp: localData.stats.totalXP,
-      streak: localData.dailyStreak?.currentStreak || 0,
+      streak: getReadingStreak(),
       chaptersRead: Object.values(localData.chaptersRead).reduce((sum, arr) => sum + arr.length, 0),
       quizTotal: localData.stats.quizTotal,
       quizCorrect: localData.stats.quizCorrect,

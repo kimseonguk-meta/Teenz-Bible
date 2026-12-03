@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useGame } from "@/contexts/GameContext";
-import { getStreakData } from "@/components/DailyBonus";
+import { getReadingStreak } from "@/lib/readingReminders";
 
 /**
  * Live stat badges – gold-framed badges that show REAL user data.
@@ -19,10 +19,17 @@ function GoldBadge({ children, label }: { children: ReactNode; label: string }) 
   );
 }
 
+/**
+ * The 🔥 streak shown here is the canonical *reading* streak
+ * (consecutive days with a chapter read — see getReadingStreak).
+ * It used to read the *login* streak (teensBibleDailyStreak), which is a
+ * different number from the reading streak, so the
+ * same 🔥 showed 1 in one place and 2 in another. One source of truth now.
+ */
 function useLiveStreak(): number {
   const [streak, setStreak] = useState(() => {
     try {
-      return getStreakData().currentStreak;
+      return getReadingStreak();
     } catch {
       return 0;
     }
@@ -31,15 +38,18 @@ function useLiveStreak(): number {
   useEffect(() => {
     const sync = () => {
       try {
-        setStreak(getStreakData().currentStreak);
+        setStreak(getReadingStreak());
       } catch {
         /* keep last value */
       }
     };
+    // A chapter read dispatches teensBibleDataChanged (GameContext.markChapterRead)
+    window.addEventListener("teensBibleDataChanged", sync);
     window.addEventListener("streak-changed", sync);
     window.addEventListener("focus", sync);
     window.addEventListener("storage", sync);
     return () => {
+      window.removeEventListener("teensBibleDataChanged", sync);
       window.removeEventListener("streak-changed", sync);
       window.removeEventListener("focus", sync);
       window.removeEventListener("storage", sync);

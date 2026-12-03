@@ -4,6 +4,7 @@ import {
   setToolbarHidden,
   setNavHidden,
   getToolbarHidden,
+  getNavHidden,
   subscribeReaderChrome,
 } from "@/lib/readerChrome";
 import { useParams, useLocation } from "wouter";
@@ -21,24 +22,6 @@ import { getQuiz, getShuffledOptions, hasQuiz } from "@/data/quizData";
 import { reconcileReminders } from "@/lib/readingReminders";
 import { toast } from "sonner";
 import {
-  getChallengeCtx,
-  getCachedParticipation,
-  getMyParticipation,
-  getTodayChallengeDay,
-  saveChapterProgressQueued,
-  flushProgressQueue,
-  withTimeout,
-  getDayProgress,
-  evaluateAndFinalizeDay,
-  isDayComplete,
-  chapterKey as challengeChapterKey,
-  startChallengeChapter,
-  sgDateKey,
-  localStreak,
-  type ChallengeRole,
-  type DayProgress,
-} from "@/lib/challenge";
-import {
   getEquipped,
   getInventory,
   equipItem,
@@ -46,9 +29,6 @@ import {
 } from "@/data/storeItems";
 import FantasyIcon from "@/components/FantasyIcon";
 import { LiveStatsRow } from "@/components/StatBadges";
-import ChallengeCelebration, {
-  type DayCelebrationData,
-} from "@/components/ChallengeCelebration";
 
 const bookMeta: Record<string, { emoji: string; desc: string }> = {
   // NT
@@ -483,6 +463,24 @@ type ViewState =
   | { type: "quiz"; book: string; chapterNum: number }
   | { type: "devotion"; book: string; chapterNum: number };
 
+/** Structural equality for ViewState (used by the URL→view sync effect). */
+function sameView(a: ViewState, b: ViewState): boolean {
+  if (a.type !== b.type) return false;
+  switch (a.type) {
+    case "list":
+      return true;
+    case "chapters":
+      return a.book === (b as { book: string }).book;
+    case "reading":
+      return a.book === (b as { book: string; chapterIdx: number }).book &&
+        a.chapterIdx === (b as { book: string; chapterIdx: number }).chapterIdx;
+    case "quiz":
+    case "devotion":
+      return a.book === (b as { book: string; chapterNum: number }).book &&
+        a.chapterNum === (b as { book: string; chapterNum: number }).chapterNum;
+  }
+}
+
 // Helper to decode book name from URL (e.g., "1-corinthians" -> "1 Corinthians")
 const allBookNames = [...otBooks, ...ntBooks];
 function bookFromSlug(slug: string): string | null {
@@ -560,65 +558,6 @@ export default function Bible() {
   const [openingBook, setOpeningBook] = useState<{ book: string; cat: string; gradient: string; emoji: string } | null>(null);
   const game = useGame();
 
-  // Challenge reading context: set by the challenge card via sessionStorage.
-  // Self-validating against the current book/chapter view.
-  // partTick: 홈을 거치지 않은 딥링크로 바로 들어와도 참가 캐시를 채운 뒤 다시 판정한다.
-  const [partTick, setPartTick] = useState(0);
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      try {
-        if (!getTodayChallengeDay()) return;
-        if (getCachedParticipation()) return;
-        await getMyParticipation().catch(() => null);
-        if (alive) setPartTick((t) => t + 1);
-      } catch {}
-    })();
-    return () => {
-      alive = false;
-    };
-  }, []);
-  const challengeCtx = useMemo(() => {
-    try {
-      if (view.type === "reading") {
-        const chapters = allBibleData[view.book] || [];
-        const num = chapters[view.chapterIdx]?.num;
-        return num ? getChallengeCtx(view.book, num) : null;
-      }
-      if (view.type === "quiz") {
-        return getChallengeCtx(view.book, view.chapterNum);
-      }
-    } catch {}
-    return null;
-  }, [view, partTick]);
-
-  // Challenge: quiz passed -> record quizPass. 완료 판정은 세션 종료 시(다음 장 이동/화면 이탈)에만 한다.
-  const handleChallengeQuizPass = useCallback(
-    async (ctx: { book: string; chapter: number; dateKey: string }) => {
-      const id = challengeChapterKey(ctx.book, ctx.chapter);
-      // 세션 플래그 (퀴즈→읽기 전환 시 RTDB 반영 전 race 방지) — chapterKey 형식과 일치
-      try {
-        sessionStorage.setItem("challengeQuizPassId", id);
-      } catch {}
-      try {
-        const prev = await getDayProgress(ctx.dateKey);
-        const cp = prev?.chapters?.[id];
-        await saveChapterProgressQueued(ctx.dateKey, id, {
-          exposurePct: cp?.exposurePct || 0,
-          activeSec: cp?.activeSec || 0,
-          quizPass: true,
-          seen: cp?.seen || [],
-          words: cp?.words,
-        });
-        window.dispatchEvent(new CustomEvent("challenge-progress"));
-        toast.success("Quiz passed! Please read the passage to the end 📖");
-      } catch (e) {
-        console.warn("[challenge] quiz-pass hook failed", e);
-      }
-    },
-    []
-  );
-
   // Sync URL when view changes
   const setView = useCallback(
     (newView: ViewState) => {
@@ -660,6 +599,17 @@ export default function Bible() {
     [navigate],
   );
 
+  // Keep the internal view in sync with the URL. The view state is only
+  // initialised once (useState(getInitialView)); without this, tapping the
+  // bottom-nav "Bible" tab while reading a chapter changed the URL to
+  // /bible but the reader stayed on screen — only the back button exited.
+  // The equality guard prevents a setView → navigate → effect loop.
+  useEffect(() => {
+    const target = getInitialView();
+    setViewInternal((prev) => (sameView(prev, target) ? prev : target));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.book, params.chapter]);
+
   const currentBooks = testament === "nt" ? ntBooks : otBooks;
   const currentCategories = testament === "nt" ? ntCategories : otCategories;
 
@@ -686,18 +636,7 @@ export default function Bible() {
       <QuizView
         book={view.book}
         chapterNum={view.chapterNum}
-        isChallenge={!!challengeCtx}
         onFinish={(correct) => {
-          // Challenge re-take: no duplicate XP/gems if this quiz was already passed before
-          let alreadyPassedQuiz = false;
-          if (correct && challengeCtx) {
-            try {
-              const hist = safeParseJSON<any[]>("quizHistory", []);
-              alreadyPassedQuiz = Array.isArray(hist) && hist.some(
-                (h) => h && h.book === view.book && h.chapter === view.chapterNum && h.correct
-              );
-            } catch {}
-          }
           // Track quiz stats – safe parse to avoid crash on corrupted data
           let teensBible = safeParseJSON<any>("teensBible", {}) as any;
           if (typeof teensBible !== 'object' || teensBible === null || Array.isArray(teensBible)) teensBible = {};
@@ -724,17 +663,11 @@ export default function Bible() {
           reconcileReminders().catch(() => {});
 
           if (correct) {
-            if (!(challengeCtx && alreadyPassedQuiz)) {
-              game.addXP(10);
-              game.addGems(3);
-            }
-            toast.success(`🎉 Correct!${challengeCtx && alreadyPassedQuiz ? "" : " +10 XP, +3 Gems!"}`);
+            game.addXP(10);
+            game.addGems(3);
+            toast.success(`🎉 Correct! +10 XP, +3 Gems!`);
           } else {
             toast.error("Not quite! The correct answer was highlighted.");
-          }
-          // Challenge: record quiz pass (no XP duplication — challenge reuses base rewards)
-          if (correct && challengeCtx) {
-            handleChallengeQuizPass(challengeCtx);
           }
           // Back to reading, not to book list – preserves chapter context
           const chapters = allBibleData[view.book] || [];
@@ -866,8 +799,10 @@ export default function Bible() {
             setView({ type: "quiz", book: view.book, chapterNum });
           }
         }}
+        onOpenQuiz={(book, chapterNum) => {
+          setView({ type: "quiz", book, chapterNum });
+        }}
         game={game}
-        challenge={challengeCtx}
       />
     );
   }
@@ -962,7 +897,7 @@ export default function Bible() {
                 {catIcon} {cat.toUpperCase()}
               </h2>
               <span className="text-white/45 text-xs">
-                {catBooks.length} books {isCollapsed ? "▶" : "▼"}
+                {catBooks.length} book{catBooks.length === 1 ? "" : "s"} {isCollapsed ? "▶" : "▼"}
               </span>
             </button>
 
@@ -1036,7 +971,14 @@ export default function Bible() {
                           {Number(read.length) || 0}/{chapters.length} chapters read
                         </p>
                         <div className="mx-auto mt-2 flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#9d5b0d] bg-[#15161c] text-sm shadow-[inset_0_0_0_1px_rgba(255,232,128,0.35)]">
-                          {progress > 0 ? "✅" : "🔒"}
+                          {/* ✅ only when the whole book is read. The old
+                              `progress > 0 ? "✅" : "🔒"` marked a book done
+                              after a single chapter, and the 🔒 was fake —
+                              tapping a "locked" book opened all its chapters.
+                              Partial progress is already shown by the bar
+                              and the "x/y chapters read" text above, so
+                              nothing is shown until the book is complete. */}
+                          {progress >= 100 ? "✅" : ""}
                         </div>
                       </div>
                     </div>
@@ -1321,8 +1263,8 @@ function ChapterReader({
   onBack,
   onNavigate,
   onFinishChapter,
+  onOpenQuiz,
   game,
-  challenge,
 }: {
   book: string;
   chapterIdx: number;
@@ -1331,8 +1273,9 @@ function ChapterReader({
   onBack: () => void;
   onNavigate: (idx: number) => void;
   onFinishChapter: (chapterNum: number) => void;
+  /** Open the quiz for a chapter (ChapterReader has no setView of its own). */
+  onOpenQuiz: (book: string, chapterNum: number) => void;
   game: ReturnType<typeof useGame>;
-  challenge: { book: string; chapter: number; dateKey: string } | null;
 }) {
   const [, navigate] = useLocation();
   const chapters = allBibleData[book] || [];
@@ -1348,8 +1291,6 @@ function ChapterReader({
   const [reachedBottom, setReachedBottom] = useState(false);
   const [readingProgress, setReadingProgress] = useState(0);
   const [showCelebration, setShowCelebration] = useState(false);
-  // 챌린지 오늘 분량 완료 셀레브레이션 (하루 1회)
-  const [dayCelebration, setDayCelebration] = useState<DayCelebrationData | null>(null);
   const [confettiPieces, setConfettiPieces] = useState<
     Array<{
       id: number;
@@ -1466,162 +1407,6 @@ function ChapterReader({
     }
   }
 
-  // ─── 제자반 챌린지 읽기 추적 (노출 80% + 활성 시간 + 퀴즈) ───
-  const challengeSeen = useRef<Set<number>>(new Set());
-  const challengeActiveSec = useRef(0);
-  const challengeQuizPass = useRef(false);
-  const challengeLastInteract = useRef(Date.now());
-  /** 챌린지 완료 축하: 날짜별 1회 + 이번 읽기 세션에서 새로 완료된 경우에만 */
-  const challengeParaTotal = useRef(0);
-  /** 현재 장의 단어 수 (공식 완료 판정용 — RTDB 스냅샷보다 최신) */
-  const challengeWordsRef = useRef(0);
-  /** 셀레브레이션 판정 중복 실행 방지 (async 평가 중 재호출 차단) */
-  const celebratePendingRef = useRef(false);
-  const [, setChallengeUiTick] = useState(0);
-
-  // 챌린지 모드: 기존 진행 로드 (세션 간 누적 복원)
-  useEffect(() => {
-    if (!challenge) return;
-    const cid = challengeChapterKey(challenge.book, challenge.chapter);
-    let cancelled = false;
-    (async () => {
-      try {
-        const prog = await getDayProgress(challenge.dateKey);
-        const cp = prog?.chapters?.[cid];
-        if (cancelled) return;
-        // 퀴즈→읽기 화면 전환 직후 RTDB 반영 전일 수 있어 세션 플래그도 확인
-        let sessionPass = false;
-        try {
-          sessionPass = sessionStorage.getItem("challengeQuizPassId") === cid;
-        } catch {}
-        if (cp) {
-          challengeSeen.current = new Set(cp.seen || []);
-          challengeActiveSec.current = cp.activeSec || 0;
-          challengeQuizPass.current = !!cp.quizPass || sessionPass;
-          setChallengeUiTick((t) => t + 1);
-        } else if (sessionPass) {
-          challengeQuizPass.current = true;
-          setChallengeUiTick((t) => t + 1);
-        }
-      } catch {}
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [challenge]);
-
-  // 블록 노출 추적
-  useEffect(() => {
-    if (!challenge) return;
-    const els = Array.from(document.querySelectorAll("[data-chv]"));
-    challengeParaTotal.current = els.length;
-    if (!els.length) return;
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          if (e.isIntersecting) {
-            const idx = Number((e.target as HTMLElement).dataset.chv);
-            if (!Number.isNaN(idx)) challengeSeen.current.add(idx);
-          }
-        }
-      },
-      { threshold: 0.15 }
-    );
-    els.forEach((el) => io.observe(el));
-    return () => io.disconnect();
-  }, [challenge, chapterIdx, lang, book]);
-
-  // 활성 시간 + 주기 저장. 완료 판정은 읽기 중에 하지 않는다.
-  // 완료는 세션 종료 시 1회만 판정: 다음 장으로 넘어가거나 화면을 나갈 때,
-  // 충분한 시간(activeSec >= requiredActiveSec)을 채웠으면 done.
-  useEffect(() => {
-    if (!challenge) return;
-    const cid = challengeChapterKey(challenge.book, challenge.chapter);
-    const words = paragraphs.join(" ").split(/\s+/).filter(Boolean).length;
-    challengeWordsRef.current = words;
-
-    const markInteract = () => {
-      challengeLastInteract.current = Date.now();
-    };
-    window.addEventListener("scroll", markInteract, { passive: true });
-    window.addEventListener("touchstart", markInteract, { passive: true });
-    window.addEventListener("keydown", markInteract);
-
-    let ticks = 0;
-    const save = async () => {
-      // 오프라인 중 쌓인 기록이 있으면 먼저 재전송 시도 (틱을 막지 않기 위해 await하지 않음)
-      flushProgressQueue().catch(() => {});
-      try {
-        const total = challengeParaTotal.current || 1;
-        const exposurePct = Math.min(
-          100,
-          Math.round((challengeSeen.current.size / total) * 100)
-        );
-        await saveChapterProgressQueued(challenge.dateKey, cid, {
-          exposurePct,
-          activeSec: challengeActiveSec.current,
-          quizPass: challengeQuizPass.current,
-          seen: [...challengeSeen.current],
-          words,
-        });
-      } catch {}
-    };
-    // 세션 종료 시 1회 완료 판정 (다음 장 이동 / 화면 이탈 / 탭 숨김).
-    // 읽기 중에는 절대 판정하지 않는다.
-    const finalizeOnExit = async () => {
-      try {
-        await save();
-        // 오프라인이면 판정 읽기가 hang될 수 있어 타임아웃을 건다 — 기록 자체는 큐에 보존됨
-        await withTimeout(evaluateAndFinalizeDay(challenge.dateKey, { [cid]: words }), 8000);
-        window.dispatchEvent(new CustomEvent("challenge-progress"));
-        try {
-          await reconcileReminders();
-        } catch {}
-      } catch {}
-    };
-    const iv = setInterval(() => {
-      const visible = document.visibilityState === "visible";
-      const recent = Date.now() - challengeLastInteract.current < 60000;
-      // Audio Bible counts as reading: listening time is active even without touches.
-      // (Otherwise a user who just listens never accumulates activeSec and the day never completes.)
-      let audioPlaying = false;
-      try {
-        const a = ttsAudioRef.current;
-        if (a && !a.paused && !a.ended) audioPlaying = true;
-      } catch {}
-      if (visible && (recent || audioPlaying)) {
-        challengeActiveSec.current += 1;
-        ticks += 1;
-        if (ticks % 5 === 0) setChallengeUiTick((t) => t + 1);
-        if (ticks % 15 === 0) {
-          save();
-        }
-      }
-    }, 1000);
-    const onHide = () => {
-      if (document.visibilityState === "hidden") finalizeOnExit();
-    };
-    document.addEventListener("visibilitychange", onHide);
-    const onPageHide = () => finalizeOnExit();
-    window.addEventListener("pagehide", onPageHide);
-    // 오프라인 복귀 시 쌓인 읽기 기록을 재전송 (이전 세션 잔여분도 앱 시작 시 처리)
-    const onOnline = () => {
-      flushProgressQueue().catch(() => {});
-    };
-    window.addEventListener("online", onOnline);
-    flushProgressQueue().catch(() => {});
-    return () => {
-      clearInterval(iv);
-      window.removeEventListener("scroll", markInteract);
-      window.removeEventListener("touchstart", markInteract);
-      window.removeEventListener("keydown", markInteract);
-      document.removeEventListener("visibilitychange", onHide);
-      window.removeEventListener("pagehide", onPageHide);
-      window.removeEventListener("online", onOnline);
-      finalizeOnExit();
-    };
-  }, [challenge, chapterIdx, lang, book]);
-
   // === HD Cloud TTS via Cloudflare Workers Proxy — Improved with IDB cache, prefetch on mount, progress ===
   // HD failure handling: any HD fetch error, audio.play() rejection, or 10s timeout
   // shows a retry prompt (no standard-voice fallback)
@@ -1650,6 +1435,14 @@ function ChapterReader({
   const toolbarHidden = useSyncExternalStore(
     subscribeReaderChrome,
     getToolbarHidden,
+  );
+  // The bottom nav is hidden while reading (scroll down), so the floating
+  // toolbar must dock near the screen bottom then; the 5rem offset only
+  // applies while the nav is visible. Without this the toolbar floated
+  // 5rem up in mid-air and covered the last lines of the passage.
+  const readerNavHidden = useSyncExternalStore(
+    subscribeReaderChrome,
+    getNavHidden,
   );
   useEffect(() => {
     setNavHidden(false);
@@ -2146,71 +1939,6 @@ function ChapterReader({
     setTtsChunkInfo("");
   }, [clearAllTtsTimers]);
 
-  // 챌린지 오늘 분량 완료 체크 → 하루 1회 셀레브레이션 + 일일 보너스 (중복 지급 금지)
-  // 공식 판정과 동일한 자: 오늘 분량의 모든 장이 activeSec >= requiredActiveSec(words) 충족.
-  // (게임 읽음 기록(chaptersRead_*) 기준은 관대해서 "모달은 떴는데 도장이 안 찍히는" 불일치가 생겼음)
-  // RTDB 스냅샷은 최대 15틱까지 stale할 수 있어, 현재 장의 로컬 누적 activeSec를 오버레이해서 평가한다.
-  // 도장 기록(status:"done" 확정)은 기존 finalizeOnExit이 같은 기준으로 이어서 처리한다.
-  const maybeCelebrateDayComplete = useCallback(
-    async (bookName: string, chapterNum: number) => {
-      try {
-        const day = getTodayChallengeDay();
-        if (!day || day.book !== bookName) return;
-        if (!getCachedParticipation()) return;
-        const todayKey = sgDateKey();
-        const flag = `challengeCelebrationShown_${todayKey}`;
-        let shown = false;
-        try {
-          shown = localStorage.getItem(flag) === "1";
-        } catch {
-          /* ignore */
-        }
-        if (shown || celebratePendingRef.current) return;
-        celebratePendingRef.current = true;
-        try {
-          const prog = await withTimeout(getDayProgress(todayKey), 8000).catch(
-            () => null,
-          );
-          const cid = challengeChapterKey(bookName, chapterNum);
-          const prevCp = prog?.chapters?.[cid];
-          const activeSec = Math.max(
-            challengeActiveSec.current || 0,
-            prevCp?.activeSec || 0,
-          );
-          const words = challengeWordsRef.current || prevCp?.words || 0;
-          const chapters = {
-            ...(prog?.chapters || {}),
-            [cid]: { ...prevCp, activeSec, words },
-          };
-          const complete = isDayComplete(
-            day,
-            { ...(prog || {}), chapters } as DayProgress,
-            {},
-          );
-          if (!complete) return;
-          // 첫 완성: 플래그를 먼저 세워 중복 발동 방지
-          try {
-            localStorage.setItem(flag, "1");
-          } catch {
-            /* ignore */
-          }
-          // 일일 보너스 (장별 +10XP/+5젬, 퀴즈 보상과 별개로 1일 1회)
-          game.addXP(10);
-          game.addGems(3);
-          setDayCelebration({
-            dayNum: day.day,
-            streak: localStreak(todayKey, true),
-          });
-        } finally {
-          celebratePendingRef.current = false;
-        }
-      } catch {
-        /* ignore */
-      }
-    },
-    [game],
-  );
-
   // Audio chapter completion: mark read + celebration. HD-only path.
   const completeAudioChapter = useCallback(() => {
     const finishedChapter = chapters[chapterIdx];
@@ -2218,7 +1946,6 @@ function ChapterReader({
     markedRef.current = true;
     setMarked(true);
     game.markChapterRead(book, finishedChapter.num);
-    maybeCelebrateDayComplete(book, finishedChapter.num);
     if (navigator.vibrate) navigator.vibrate([50, 30, 80]);
     window.dispatchEvent(new CustomEvent("pet-chapter-complete"));
     setShowCelebration(true);
@@ -2240,7 +1967,7 @@ function ChapterReader({
         duration: Math.random() * 1.5 + 1.5,
       })),
     );
-  }, [chapters, chapterIdx, book, game, maybeCelebrateDayComplete]);
+  }, [chapters, chapterIdx, book, game]);
 
   // Auto next chapter: after a chapter's audio finishes, move to the next
   // chapter AND auto-play it. Quiz chapters intentionally stop for the quiz.
@@ -2873,7 +2600,6 @@ handleHdFailure(e?.message || "play failed");
       }
       // If elapsed is between 5s and 18s but no consecutive fast scrolls, allow but don't warn
       game.markChapterRead(book, chapter.num);
-      maybeCelebrateDayComplete(book, chapter.num);
       setMarked(true);
       markedRef.current = true;
       // Haptic feedback on chapter complete
@@ -2994,26 +2720,6 @@ handleHdFailure(e?.message || "play failed");
           🔖
         </button>
       </div>
-
-      {/* 제자반 챌린지 추적 칩 */}
-      {challenge && (
-        <button
-          onClick={() => navigate("/")}
-          className="mb-3 w-full px-3 py-2 rounded-xl bg-black/50 border border-[#ffd957]/40 flex items-center justify-between active:scale-[0.98]"
-        >
-          <span className="tb-gold-text text-[11px] font-black">Bible Reading Challenge →</span>
-          <span className="text-white/70 text-[11px] font-bold">
-            Read{" "}
-            {Math.min(
-              100,
-              Math.round(
-                (challengeSeen.current.size / Math.max(1, challengeParaTotal.current)) * 100
-              )
-            )}
-            % · {Math.floor(challengeActiveSec.current / 60)}m {challengeActiveSec.current % 60}s
-          </span>
-        </button>
-      )}
 
       {/* Reader BG Picker */}
       {showReaderPicker && (
@@ -3268,7 +2974,6 @@ handleHdFailure(e?.message || "play failed");
             return (
               <h3
                 key={i}
-                data-chv={challenge ? i : undefined}
                 data-para-idx={i}
                 onClick={(e) => handleParagraphTap(e, i)}
                 title="🎧 Listen from here"
@@ -3286,7 +2991,6 @@ handleHdFailure(e?.message || "play failed");
           return (
             <p
               key={i}
-              data-chv={challenge ? i : undefined}
               data-para-idx={i}
               onClick={(e) => handleParagraphTap(e, i)}
               title="🎧 Listen from here"
@@ -3330,7 +3034,15 @@ handleHdFailure(e?.message || "play failed");
               }}
             />
           ))}
-          <div className="absolute inset-0 flex items-center justify-center">
+          {/* Card docked at the bottom, above the floating toolbar — the old
+              centered card covered the middle of the passage text. The
+              confetti still falls across the full screen. The "✅ Chapter
+              Complete!" inline banner below the text stays as the permanent
+              record; this card auto-dismisses after 4s. */}
+          <div
+            className="absolute inset-x-0 flex items-end justify-center"
+            style={{ bottom: "calc(5rem + env(safe-area-inset-bottom, 0px) + 4.75rem)" }}
+          >
             <div
               className="text-center"
               style={{
@@ -3360,23 +3072,6 @@ handleHdFailure(e?.message || "play failed");
             </div>
           </div>
         </div>
-      )}
-      {/* 챌린지 오늘 분량 완료 셀레브레이션 (하루 1회) */}
-      {dayCelebration && (
-        <ChallengeCelebration
-          data={dayCelebration}
-          onQuiz={() => {
-            const day = getTodayChallengeDay();
-            setDayCelebration(null);
-            if (day) {
-              const read = safeParseJSON<number[]>(`chaptersRead_${day.book}`, []) || [];
-              const ch = day.chapters.find((c) => !read.includes(c)) ?? day.chapters[0] ?? 1;
-              startChallengeChapter(day.book, ch);
-              setView({ type: "quiz", book: day.book, chapterNum: ch });
-            }
-          }}
-          onClose={() => setDayCelebration(null)}
-        />
       )}
       {reachedBottom && marked && !showCelebration && (
         <div className="mt-4 text-center">
@@ -3537,7 +3232,12 @@ handleHdFailure(e?.message || "play failed");
             : "translate-y-0 opacity-100"
         }`}
         style={{
-          bottom: "calc(5rem + env(safe-area-inset-bottom, 0px))",
+          // Dock near the bottom when the nav is hidden; clear the nav (5rem)
+          // when it is visible. The bottom spacer below is sized for the
+          // nav-visible case (the taller of the two).
+          bottom: readerNavHidden
+            ? "calc(1rem + env(safe-area-inset-bottom, 0px))"
+            : "calc(5rem + env(safe-area-inset-bottom, 0px))",
           backgroundColor: "rgba(30, 20, 50, 0.92)",
           backdropFilter: "blur(12px)",
           border: "1px solid rgba(139, 92, 246, 0.25)",
@@ -3647,8 +3347,11 @@ handleHdFailure(e?.message || "play failed");
           v.
         </button>
       </div>
-      {/* Spacer for bottom toolbar */}
-      <div className="h-16" />
+      {/* Spacer for bottom toolbar — h-36 (144px) clears the toolbar in its
+          tallest position (5rem nav offset + ~56px toolbar height). The old
+          h-16 (64px) was shorter than the toolbar footprint, so the last
+          lines of the passage hid underneath it. */}
+      <div className="h-36" />
     </div>
   );
 }
@@ -3659,13 +3362,11 @@ function QuizView({
   chapterNum,
   onFinish,
   onSkip,
-  isChallenge,
 }: {
   book: string;
   chapterNum: number;
   onFinish: (correct: boolean) => void;
   onSkip: () => void;
-  isChallenge?: boolean;
 }) {
   // Quiz always starts in English; the user can toggle to Korean
   const [quizLang, setQuizLang] = useState<"en" | "ko">("en");
@@ -3740,23 +3441,10 @@ function QuizView({
     window.dispatchEvent(
       new CustomEvent("pet-quiz-result", { detail: { correct: isCorrect } }),
     );
-    // Challenge mode: wrong answer stays for user choice (Back to Bible / Try Again)
-    if (isChallenge && !isCorrect) return;
     const timer = setTimeout(() => {
       onFinish(isCorrect);
     }, 3500);
     setAutoFinishTimer(timer);
-  };
-
-  // Challenge mode: retry the quiz
-  const handleTryAgain = () => {
-    if (autoFinishTimer) {
-      clearTimeout(autoFinishTimer);
-      setAutoFinishTimer(null);
-    }
-    setSelected(null);
-    setShowResult(false);
-    setShowVerse(false);
   };
 
   // Switching language resets the current attempt so the new question starts fresh
@@ -3878,7 +3566,7 @@ function QuizView({
               : "bg-red-900/20 border border-red-500/30"
           }`}
         >
-          {(!isChallenge || selected === shuffled.correctIndex) && (
+          {selected === shuffled.correctIndex && (
             <div className="flex items-center justify-center gap-7">
               <span className="tb-gold-text text-3xl font-black">🔶 +10 XP</span>
               <span className="tb-gold-text text-3xl font-black">💎 +3 GEMS</span>
@@ -3891,13 +3579,6 @@ function QuizView({
               ? "Correct! Great job!"
               : "Not quite!"}
           </p>
-          {isChallenge && selected !== shuffled.correctIndex && (
-            <p className="text-white/60 text-sm mt-2 leading-relaxed">
-              The correct answer is shown in green.
-              <br />
-              Go back to the Bible, find the answer, then try again.
-            </p>
-          )}
           {quiz.ref && !showVerse && (
             <button
               onClick={handleShowVerse}
@@ -3919,22 +3600,6 @@ function QuizView({
                 className="tb-btn mt-3 w-full text-white text-sm font-bold py-2 px-4 active:scale-95 transition-all"
               >
                 Continue →
-              </button>
-            </div>
-          )}
-          {isChallenge && selected !== shuffled.correctIndex && (
-            <div className="flex gap-3 mt-4">
-              <button
-                onClick={() => onFinish(false)}
-                className="flex-1 tb-btn py-3 text-sm font-black rounded-xl active:scale-[0.98]"
-              >
-                Back to Bible
-              </button>
-              <button
-                onClick={handleTryAgain}
-                className="flex-1 tb-soft-button py-3 text-sm font-black rounded-xl text-white active:scale-[0.98]"
-              >
-                Try Again
               </button>
             </div>
           )}

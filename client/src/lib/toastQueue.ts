@@ -5,6 +5,7 @@
 // so toast appears above nav but below modal (modal z-[200] > toast).
 
 import { toast as sonnerToast } from "sonner";
+import { getNavHidden } from "./readerChrome";
 
 type ToastFn = (message: string, opts?: any) => string | number;
 
@@ -40,10 +41,20 @@ function drain() {
 
   active = true;
   const { fn, message, opts } = queue.shift()!;
-  // Ensure toast sits above bottom nav (bottom-20 = 5rem) but below modal z-[200]
+  // Toasts sit above the bottom nav (5rem) — but in the chapter reader the
+  // nav hides on scroll, so a toast at 5rem floats in mid-air over the
+  // passage text. Dock at 1rem while the nav is hidden. An explicit
+  // opts.style.bottom still wins (spread below).
+  const navHidden = (() => {
+    try {
+      return getNavHidden();
+    } catch {
+      return false;
+    }
+  })();
   const mergedOpts = {
     ...opts,
-    style: { bottom: "5rem", ...(opts?.style || {}) },
+    style: { bottom: navHidden ? "1rem" : "5rem", ...(opts?.style || {}) },
     // Keep duration default 2500 unless overridden
     duration: opts?.duration ?? 2500,
   };

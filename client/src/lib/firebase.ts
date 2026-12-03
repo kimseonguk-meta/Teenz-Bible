@@ -97,6 +97,61 @@ function breakerGuard(name: string): void {
 // Shared member filter: test accounts and unnamed users are excluded.
 // Root cause fix: do NOT filter out 0 XP + 0 chapters users — new users like Xxcd
 // have 0 activity but should still appear in rankings. The old filter caused
+// Deduplicate leaderboard members. Two layers:
+//  1. Same uid twice (e.g. the leaderboardGlobal aggregate is keyed by
+//     something other than uid, or a user is mirrored once per group) —
+//     keep the entry with the highest XP.
+//  2. Same nickname under different uids — one person with several auth
+//     identities (anonymous, then Google, then Apple…) shows up once per
+//     uid. Keep one row per nickname, highest XP wins. preferUid (the
+//     signed-in user) is kept as the representative so the "(You)" marker
+//     survives the merge.
+//  Layer 2 is a trade-off: two genuinely different people sharing a
+//  nickname would be merged into one row. In this community nicknames are
+//  unique display names, and the durable fix is one canonical uid per
+//  person (account linking) — until then, one row per person is the
+//  correct leaderboard behaviour.
+function dedupeMembers(members: LeaderboardMember[], preferUid?: string | null): LeaderboardMember[] {
+  const byUid = new Map<string, LeaderboardMember>();
+  let uidDupes = 0;
+  for (const m of members) {
+    const key = m.uid || `no-uid:${(m.nickname || "").trim().toLowerCase()}`;
+    const existing = byUid.get(key);
+    if (!existing) {
+      byUid.set(key, m);
+    } else {
+      uidDupes++;
+      if ((m.xp || 0) > (existing.xp || 0) || ((m.xp || 0) === (existing.xp || 0) && (m.chaptersRead || 0) > (existing.chaptersRead || 0))) {
+        byUid.set(key, m);
+      }
+    }
+  }
+
+  const byName = new Map<string, LeaderboardMember>();
+  let nameDupes = 0;
+  for (const m of byUid.values()) {
+    const nameKey = (m.nickname || "").trim().toLowerCase();
+    const existing = byName.get(nameKey);
+    if (!existing) {
+      byName.set(nameKey, m);
+    } else {
+      nameDupes++;
+      // Prefer the signed-in user's own entry so "(You)" survives.
+      if (preferUid && m.uid === preferUid) {
+        byName.set(nameKey, m);
+      } else if (preferUid && existing.uid === preferUid) {
+        // keep existing (it's the signed-in user)
+      } else if ((m.xp || 0) > (existing.xp || 0) || ((m.xp || 0) === (existing.xp || 0) && (m.chaptersRead || 0) > (existing.chaptersRead || 0))) {
+        byName.set(nameKey, m);
+      }
+    }
+  }
+  if (uidDupes > 0 || nameDupes > 0) {
+    console.log(`[dedupeMembers] removed ${uidDupes} same-uid and ${nameDupes} same-nickname duplicates (${members.length} → ${byName.size})`);
+  }
+  return Array.from(byName.values());
+}
+
 // "Ranking 로딩 후 목록 미표시" for new accounts.
 function applyMemberFilter(members: LeaderboardMember[]): LeaderboardMember[] {
   const filtered = members.filter(m => {
@@ -110,7 +165,7 @@ function applyMemberFilter(members: LeaderboardMember[]): LeaderboardMember[] {
 }
 
 // Fetch all members across all groups (with dedup + cleanup)
-export async function fetchAllMembers(): Promise<LeaderboardMember[]> {
+export async function fetchAllMembers(preferUid?: string | null): Promise<LeaderboardMember[]> {
   breakerGuard("fetchAllMembers");
   try {
     // Prefer the small aggregate node (~24KB) maintained by the
@@ -123,13 +178,15 @@ export async function fetchAllMembers(): Promise<LeaderboardMember[]> {
       if (agg && typeof agg === "object" && Object.keys(agg).length > 0) {
         const members = Object.values(agg) as LeaderboardMember[];
         console.log(`[fetchAllMembers] leaderboardGlobal hit: ${members.length} members`);
-        return applyMemberFilter(members);
+        // The aggregate path used to return Object.values(agg) raw — no
+        // dedup at all, so one person could appear 2–3 times. Dedup here.
+        return applyMemberFilter(dedupeMembers(members, preferUid));
       }
       console.log("[fetchAllMembers] leaderboardGlobal empty, falling back to /groups");
     } catch (e: any) {
       console.warn("[fetchAllMembers] leaderboardGlobal read failed, falling back to /groups:", e?.code || e?.message);
     }
-    return await fetchAllMembersFromGroups();
+    return await fetchAllMembersFromGroups(preferUid);
   } catch (e: any) {
     console.error("[fetchAllMembers] failed:", e?.code, e?.message, e);
     // Re-throw with code so UI can distinguish permission vs empty
@@ -142,7 +199,7 @@ export async function fetchAllMembers(): Promise<LeaderboardMember[]> {
 
 // Full /groups read with dedupe. Used as the fallback until the
 // leaderboardGlobal aggregate is populated (Blaze, Oct 2026).
-async function fetchAllMembersFromGroups(): Promise<LeaderboardMember[]> {
+async function fetchAllMembersFromGroups(preferUid?: string | null): Promise<LeaderboardMember[]> {
   const snapshot = await get(ref(db, "groups"));
   const allGroups = snapshot.val();
   if (!allGroups) {
@@ -167,11 +224,11 @@ async function fetchAllMembersFromGroups(): Promise<LeaderboardMember[]> {
   });
 
   console.log(`[fetchAllMembers] Raw members: ${totalRaw}, unique: ${memberMap.size}`);
-  return applyMemberFilter(Array.from(memberMap.values()));
+  return applyMemberFilter(dedupeMembers(Array.from(memberMap.values()), preferUid));
 }
 
 // Fetch members from a specific class/group
-export async function fetchClassMembers(groupCode: string): Promise<LeaderboardMember[]> {
+export async function fetchClassMembers(groupCode: string, preferUid?: string | null): Promise<LeaderboardMember[]> {
   breakerGuard("fetchClassMembers");
   try {
     console.log(`[fetchClassMembers] Fetching group ${groupCode}`);
@@ -186,7 +243,9 @@ export async function fetchClassMembers(groupCode: string): Promise<LeaderboardM
       uid, ...d
     }));
     console.log(`[fetchClassMembers] ${groupCode}: ${members.length} members`);
-    return members;
+    // Dedup here too (same-nickname / same-uid) so the class view can
+    // never show one person twice either.
+    return dedupeMembers(members, preferUid);
   } catch (e: any) {
     console.error("[fetchClassMembers] failed:", e?.code, e?.message, e);
     if (e?.code === "PERMISSION_DENIED") {

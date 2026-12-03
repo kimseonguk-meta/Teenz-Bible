@@ -240,10 +240,13 @@ export function GameProvider({ children }: { children: ReactNode }) {
       addXP(10);
       addGems(5);
 
-      // Feed pet when reading a chapter
+      // Feed pet when reading a chapter. No equipped-pet gate: the pet is
+      // fed by reading itself. The old `if (equipped.pet)` gate meant
+      // profiles with no equipped pet (the default) never fed the pet, so
+      // the home tile showed "Pet Sad" forever.
+      feedPet();
       const equipped = getEquipped();
       if (equipped.pet) {
-        feedPet();
         const pet = PETS.find(p => p.id === equipped.pet);
         if (pet) {
           toast.success(`${pet.petEmoji} ${pet.name} is happy! Fed successfully!`);

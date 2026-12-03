@@ -575,12 +575,26 @@ function daysSince(dateStr: string): number {
 }
 
 export function getPetState(): PetState {
-  const fallback: PetState = { lastFedDate: "2000-01-01", mood: "sad" };
-  const state = safeParseJSON<PetState>(PET_STATE_KEY, fallback);
-  // If fallback returned (no stored), return it
-  if (state.lastFedDate === "2000-01-01" && state.mood === "sad") {
-    // could be real stored sad state, still recalc days
+  // No stored state yet (fresh profile): a brand-new pet starts happy,
+  // not sad. "Sad" is reserved for a pet that hasn't been fed for 2+ days.
+  // The old fallback ({lastFedDate: "2000-01-01", mood: "sad"}) made every
+  // fresh profile show "Pet Sad" forever, because nothing ever fed a pet
+  // that had no stored state.
+  let stored: PetState | null = null;
+  try {
+    const raw = localStorage.getItem(PET_STATE_KEY);
+    stored = raw ? (JSON.parse(raw) as PetState) : null;
+  } catch {
+    stored = null;
   }
+  if (!stored || typeof stored.lastFedDate !== "string") {
+    const fresh: PetState = { lastFedDate: getToday(), mood: "happy" };
+    try {
+      localStorage.setItem(PET_STATE_KEY, JSON.stringify(fresh));
+    } catch {}
+    return fresh;
+  }
+  const state = stored;
   try {
     const days = daysSince(state.lastFedDate);
     if (days === 0) state.mood = "happy";

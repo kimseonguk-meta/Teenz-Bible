@@ -280,14 +280,14 @@ export default function Leaderboard() {
     try {
       let raw: LeaderboardMember[];
       if (mainTab === "global") {
-        raw = await fetchAllMembers();
+        raw = await fetchAllMembers(currentUid);
       } else {
         // My Groups tab — fetch selected group
         const code = selectedGroupCode || groupCode;
         if (code && code !== "GLOBAL" && code !== "INDIVIDUAL") {
-          raw = await fetchClassMembers(code);
+          raw = await fetchClassMembers(code, currentUid);
         } else {
-          raw = await fetchAllMembers();
+          raw = await fetchAllMembers(currentUid);
         }
       }
       // Count/error logging per existing requirement

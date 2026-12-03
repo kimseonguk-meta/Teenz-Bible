@@ -3,7 +3,7 @@ import { safeParseJSON } from "@/lib/safeStorage";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { VisuallyHidden } from "@radix-ui/react-visually-hidden";
 import { auth, db, ref, update, storage, storageRef, uploadBytes, getDownloadURL } from "@/lib/firebase";
-import { withTimeout } from "@/lib/challenge";
+import { withTimeout } from "@/lib/timeout";
 import { takePhotoNative, pickPhotoNative } from "@/lib/nativeCamera";
 import { isNativePlatform } from "@/lib/platform";
 

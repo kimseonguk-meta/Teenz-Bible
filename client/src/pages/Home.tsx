@@ -15,13 +15,11 @@ import { useLocation } from "wouter";
 import { getEquipped, PETS, PROFILE_FRAMES, getPetState, getPetMoodEmoji } from "@/data/storeItems";
 import { getPetDefaultSprite, getPetCardArt } from "@/data/petSprites";
 import { queuedToast } from "@/lib/toastQueue";
-import { getCachedParticipation } from "@/lib/challenge";
 import { isLinkedToGoogle, linkOrSignInWithGoogle } from "@/lib/googleAuth";
 import { isLinkedToApple, linkOrSignInWithApple } from "@/lib/appleAuth";
 import { celebrateLogin } from "@/lib/celebration";
 import FantasyIcon from "@/components/FantasyIcon";
 import { LiveStatsRow } from "@/components/StatBadges";
-import ChallengeSection from "@/components/ChallengeHome";
 import {
   isNativeApp as isNativeAppForReminders,
   wasReminderAsked,
@@ -85,26 +83,18 @@ function EveningBanner({ onNavigate }: { onNavigate: (p: string) => void }) {
       return false;
     }
   });
-  // 챌린지 참가자에게는 챌린지 문구 + 챌린지 바로 열기 (웹/PWA 저녁 리마인더의 챌린지 버전)
-  const [isChallenger, setIsChallenger] = useState(false);
-  useEffect(() => {
-    try {
-      const p = getCachedParticipation();
-      setIsChallenger(!!p && (p.role === "student" || p.reading === true));
-    } catch {}
-  }, []);
   if (!visible) return null;
   return (
     <div className="tb-panel tb-panel-glow p-4 flex items-center gap-3">
       <div className="text-2xl flex-shrink-0">🌙</div>
       <p className="flex-1 min-w-0 text-white/85 text-[13px] font-bold">
-        {isChallenger ? "You haven't read today's challenge portion yet 📖" : "You haven't done today's Bible reading yet"}
+        {"You haven't done today's Bible reading yet"}
       </p>
       <button
         className="tb-btn px-4 py-2 text-[13px] flex-shrink-0"
-        onClick={() => onNavigate(isChallenger ? "/?challenge=1" : "/bible")}
+        onClick={() => onNavigate("/bible")}
       >
-        {isChallenger ? "Open Challenge" : "Read Now"}
+        {"Read Now"}
       </button>
       <button
         aria-label="Close"
@@ -504,9 +494,7 @@ export default function Home() {
       {/* Live top stats (streak / XP / gems) – real data, not a mockup image */}
       <LiveStatsRow />
 
-      {/* 제자반 성경읽기 챌린지 — replaces Welcome Back ribbon (approved mockup s1) */}
       <div className="pt-6 text-center">
-        <ChallengeSection />
         <h1 className="tb-title mt-5 text-5xl">{playerName || "Adventurer"}</h1>
         <p className="mt-2 text-base font-extrabold text-white/45 drop-shadow">Continue your journey</p>
       </div>
