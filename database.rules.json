@@ -74,72 +74,88 @@
       }
     },
     "classConfig": {
-      ".read": "auth != null",
-      ".write": "auth != null"
+      ".read": false,
+      ".write": false
+    },
+    "rankSnapshots": {
+      ".read": false,
+      ".write": false
+    },
+    "reports": {
+      ".read": false,
+      ".write": false
+    },
+    "flaggedChapters": {
+      ".read": false,
+      ".write": false
+    },
+    "notifications": {
+      ".read": false,
+      ".write": false
+    },
+    "adminTokens": {
+      ".read": false,
+      ".write": false
+    },
+    "memeReactions": {
+      ".read": false,
+      ".write": false
+    },
+    "memeSubmissions": {
+      ".read": false,
+      ".write": false
+    },
+    "ota": {
+      ".read": false,
+      ".write": false
     },
     "feedbacks": {
       ".read": "auth != null",
-      ".write": "auth != null"
+      "$fid": {
+        ".write": "auth != null && !data.exists() && newData.child('uid').val() == auth.uid"
+      }
     },
     "groupMeta": {
       ".read": "auth != null",
-      ".write": "auth != null"
+      "$code": {
+        ".write": "auth != null && ((!data.exists() && newData.exists() && newData.child('createdBy').val() == auth.uid && newData.child('groupCode').val() == $code) || (data.exists() && newData.exists() && newData.child('createdBy').val() == data.child('createdBy').val() && newData.child('groupCode').val() == data.child('groupCode').val() && newData.child('inviteCode').val() == data.child('inviteCode').val() && newData.child('createdAt').val() == data.child('createdAt').val() && (newData.child('name').val() == data.child('name').val() || data.child('createdBy').val() == auth.uid) && newData.child('memberCount').isNumber() && ((!data.hasChild('memberCount') && newData.child('memberCount').val() <= 1)     || (data.hasChild('memberCount')         && newData.child('memberCount').val() >= data.child('memberCount').val() - 1         && newData.child('memberCount').val() <= data.child('memberCount').val() + 1))))"
+      }
     },
     "groups": {
       ".read": "auth != null",
-      ".write": "auth != null"
+      "$code": {
+        "members": {
+          "$uid": {
+            ".write": "auth != null && (auth.uid == $uid || (!newData.exists() && root.child('groupMeta/' + $code + '/createdBy').val() == auth.uid))"
+          }
+        }
+      }
     },
     "leaderboardGlobal": {
       ".read": "auth != null",
-      ".write": "auth != null"
-    },
-    "rankSnapshots": {
-      ".read": "auth != null",
-      ".write": "auth != null"
-    },
-    "reports": {
-      ".read": true,
-      ".write": true,
-      ".indexOn": [
-        "date",
-        "book",
-        "status"
-      ]
-    },
-    "flaggedChapters": {
-      ".read": true,
-      ".write": true
-    },
-    "notifications": {
-      ".read": true,
-      ".write": true,
-      ".indexOn": [
-        "date"
-      ]
-    },
-    "adminTokens": {
-      ".read": true,
-      ".write": true
-    },
-    "memeReactions": {
-      ".read": true,
-      ".write": true
-    },
-    "memeSubmissions": {
-      ".read": true,
-      ".write": true
+      ".write": false
     },
     "userData": {
-      ".read": "auth != null",
-      ".write": "auth != null"
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": "auth != null && auth.uid == $uid"
+      }
     },
     "userGroups": {
-      ".read": "auth != null",
-      ".write": "auth != null"
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": "auth != null && auth.uid == $uid",
+        "$code": {
+          ".write": "auth != null && !newData.exists() && root.child('groupMeta/' + $code + '/createdBy').val() == auth.uid",
+          ".validate": "!newData.exists() || newData.child('role').val() != 'admin' || root.child('groupMeta/' + $code + '/createdBy').val() == auth.uid"
+        }
+      }
     },
     "users": {
-      ".read": "auth != null",
-      ".write": "auth != null"
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": "auth != null && auth.uid == $uid"
+      }
     }
   }
 }

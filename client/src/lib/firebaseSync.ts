@@ -79,6 +79,78 @@ interface UserDataSnapshot {
 
 const SYNC_VERSION = 1;
 
+// ─── Local mutation clock ───────────────────────────────────────
+// THE RACE, in one sentence: a remote snapshot collected BEFORE a local
+// mutation can resolve AFTER that mutation, and the old code then let it
+// overwrite the fresh local value (quiz XP lost, store gems un-deducted —
+// both reproduced Dec 4 with instrumented logs).
+//
+// Wall-clock `lastSyncedAt` alone cannot order those two events, because
+// the local side never maintained it: `lastSyncedAt` was only ever written
+// by downloads, never by uploads or local mutations. So we keep a second
+// clock — the time of the last local mutation on THIS device — and a remote
+// snapshot may only overwrite local scalars (gems, equipped, profile) when
+// it was collected AFTER that moment.
+//
+// Every local mutation in the app dispatches `teensBibleDataChanged`
+// (rewards, reads, quiz) or `teensBibleCriticalSync` (purchases, equips),
+// so those two events are the canonical mutation signals. A download is
+// NOT a mutation, so `applyDataToLocal` deliberately does not touch this
+// clock. The clock is a guard, not a delay: nothing waits or retries on
+// it, so this is not a "make the race less likely" patch — a stale
+// snapshot is structurally unable to overwrite a newer local write.
+const LOCAL_MUTATION_KEY = "teenzBibleLastLocalMutationAt";
+
+function getLastLocalMutationAt(): number {
+  try {
+    return parseInt(localStorage.getItem(LOCAL_MUTATION_KEY) || "0") || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function touchLocalMutation(): void {
+  try {
+    localStorage.setItem(LOCAL_MUTATION_KEY, String(Date.now()));
+  } catch {}
+}
+
+// ─── Upload serialization ───────────────────────────────────────
+// Two uploads running at once can land out of order: the one that
+// collected an older local snapshot can arrive last and rewind the server.
+// Queue uploads so they run one at a time, in call order.
+let syncQueue: Promise<boolean> = Promise.resolve(true);
+function enqueueSync(run: () => Promise<boolean>): Promise<boolean> {
+  // Arrow wrappers (not passing `run` directly): they pin the callback
+  // signatures so the chained type is Promise<boolean>, not Promise<void>.
+  const next: Promise<boolean> = syncQueue.then(
+    () => run(),
+    () => run(),
+  );
+  // Keep the chain alive even if one run rejects.
+  syncQueue = next.then(
+    () => true,
+    () => true,
+  );
+  return next;
+}
+
+// ─── Recency test ───────────────────────────────────────────────
+// True when the remote snapshot was collected after our last local
+// mutation, i.e. it cannot be missing a local write. Only then may it
+// overwrite local scalars. Append-only / monotonic data (chapters,
+// inventory, XP, quiz totals) merges unconditionally — merging can only
+// add, never rewind — so it does not need this test.
+function remoteIsNewerThanLocalMutation(remote: UserDataSnapshot | null): boolean {
+  if (!remote) return false;
+  return (remote.lastSyncedAt || 0) > getLastLocalMutationAt();
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("teensBibleDataChanged", touchLocalMutation);
+  window.addEventListener("teensBibleCriticalSync", touchLocalMutation);
+}
+
 // ─── Collect all localStorage data into a snapshot ──────────────
 function collectLocalData(): UserDataSnapshot {
   // Profile
@@ -160,7 +232,10 @@ function collectLocalData(): UserDataSnapshot {
     settings,
     memeReactions,
     dailyStreak,
-    lastSyncedAt: Date.now(),
+    // The upload timestamp must be >= the last local mutation this snapshot
+    // includes; otherwise a later download would (correctly, by the recency
+    // rule) treat this snapshot as stale and refuse it.
+    lastSyncedAt: Math.max(Date.now(), getLastLocalMutationAt()),
     version: SYNC_VERSION,
   };
 }
@@ -174,27 +249,36 @@ function applyDataToLocal(data: UserDataSnapshot) {
     localStorage.setItem("className", data.profile.groupCode);
   }
 
-  // Stats
+  // Stats — cumulative counters (XP, quiz totals) only ever grow on this
+  // device, so a stale remote snapshot must never rewind them, even on the
+  // wholesale path (defense in depth behind the recency guard in
+  // syncFromFirebase). Gems are NOT monotonic — spending lowers them — so
+  // gems follow the recency guard, not max().
   if (data.stats) {
-    localStorage.setItem("totalXP", String(data.stats.totalXP));
+    const localXP = parseInt(localStorage.getItem("totalXP") || "0") || 0;
+    localStorage.setItem("totalXP", String(Math.max(localXP, data.stats.totalXP || 0)));
     // Update teensBible object
     const teensBible = safeParseJSON<any>("teensBible", {});
     teensBible.gems = data.stats.gems;
-    teensBible.quizTotal = data.stats.quizTotal;
-    teensBible.quizCorrect = data.stats.quizCorrect;
+    teensBible.quizTotal = Math.max(teensBible.quizTotal || 0, data.stats.quizTotal || 0);
+    teensBible.quizCorrect = Math.max(teensBible.quizCorrect || 0, data.stats.quizCorrect || 0);
     localStorage.setItem("teensBible", JSON.stringify(teensBible));
   }
 
-  // Chapters read
+  // Chapters read — append-only: union, never replace, so a snapshot that
+  // predates a chapter read on this device cannot un-read it.
   if (data.chaptersRead) {
     Object.entries(data.chaptersRead).forEach(([book, chapters]) => {
-      localStorage.setItem(`chaptersRead_${book}`, JSON.stringify(chapters));
+      const local = safeParseJSON<number[]>(`chaptersRead_${book}`, []);
+      const merged = Array.from(new Set([...local, ...(chapters || [])])).sort((a, b) => a - b);
+      localStorage.setItem(`chaptersRead_${book}`, JSON.stringify(merged));
     });
   }
 
-  // Watched videos
+  // Watched videos — append-only: union, never replace.
   if (data.watchedVideos) {
-    localStorage.setItem("watchedVideos", JSON.stringify(data.watchedVideos));
+    const local = safeParseJSON<string[]>("watchedVideos", []);
+    localStorage.setItem("watchedVideos", JSON.stringify(Array.from(new Set([...local, ...(data.watchedVideos || [])]))));
   }
 
   // Last read
@@ -204,9 +288,13 @@ function applyDataToLocal(data: UserDataSnapshot) {
     localStorage.setItem("lastReadChapterIdx", String(data.lastRead.chapterIdx));
   }
 
-  // Inventory
+  // Inventory — append-only: union, never replace, so a snapshot that
+  // predates a purchase on this device cannot un-own it.
   if (data.inventory) {
-    localStorage.setItem("teensBibleInventory", JSON.stringify(data.inventory));
+    const localInv = safeParseJSON<{ ownedItems: string[] }>("teensBibleInventory", { ownedItems: ["theme_twilight", "reader_dark", "frame_none"] });
+    const owned = new Set(localInv.ownedItems || []);
+    for (const item of data.inventory.ownedItems || []) owned.add(item);
+    localStorage.setItem("teensBibleInventory", JSON.stringify({ ownedItems: Array.from(owned) }));
   }
 
   // Equipped
@@ -258,7 +346,7 @@ export async function syncToFirebase(): Promise<boolean> {
     return false;
   }
 
-  const data = collectLocalData();
+  let data = collectLocalData();
 
   // 🛡️ Corruption guard: if local looks empty but remote has real data, don't overwrite
   try {
@@ -275,8 +363,18 @@ export async function syncToFirebase(): Promise<boolean> {
   } catch {}
 
   try {
+    // Re-collect immediately before uploading: a local mutation that landed
+    // while the guard's read was in flight must be in the uploaded
+    // snapshot, not overwritten by the one collected before it.
+    data = collectLocalData();
     // Save full user data snapshot
     await set(ref(db, `userData/${uid}`), data);
+
+    // The upload is now the freshest snapshot: record its timestamp locally
+    // so the download guard compares against a real baseline (previously
+    // `lastSyncedAt` was only ever written by downloads, which made the
+    // guard compare against a stale value).
+    localStorage.setItem("lastSyncedAt", String(data.lastSyncedAt));
 
     // Also update the leaderboard-facing data (groups + users nodes)
     const groupCode = data.profile.groupCode || "GLOBAL";
@@ -361,11 +459,14 @@ export async function syncFromFirebase(): Promise<boolean> {
       return false;
     }
 
-    // Compare timestamps: only apply remote data if it's newer
+    // Compare timestamps: only apply remote data if it's newer — and only
+    // if it was collected after our last local mutation. A snapshot that
+    // predates a local write does not contain that write, so applying it
+    // wholesale would rewind it (the quiz-XP / store-gems race).
     const localSyncTime = parseInt(localStorage.getItem("lastSyncedAt") || "0");
     const remoteSyncTime = remoteData.lastSyncedAt || 0;
 
-    if (remoteSyncTime > localSyncTime) {
+    if (remoteSyncTime > localSyncTime && remoteIsNewerThanLocalMutation(remoteData)) {
       // 🛡️ Never let an EMPTY remote snapshot clobber local state on timestamp
       // alone. (E.g. an "Anonymous"/0-XP snapshot auto-uploaded from this same
       // browser before a profile existed would otherwise overwrite a freshly
@@ -409,8 +510,13 @@ export async function syncFromFirebase(): Promise<boolean> {
         } catch {}
       }
 
-      // Merge gems: always take the higher value (admin grants increase remote)
-      if (remoteData.stats?.gems !== undefined) {
+      // Merge gems — ONLY when the remote snapshot was collected after our
+      // last local mutation. The old "always take the higher value" rule is
+      // what un-deducted store purchases: a snapshot collected before the
+      // purchase (higher pre-purchase gems) beat the post-purchase local
+      // value. Admin grants still propagate: a grant uploaded after our
+      // last mutation has a newer timestamp and is adopted here.
+      if (remoteData.stats?.gems !== undefined && remoteIsNewerThanLocalMutation(remoteData)) {
         try {
           const localData = safeParseJSON<any>("teensBible", {});
           const localGems = localData.gems || 0;
@@ -426,8 +532,10 @@ export async function syncFromFirebase(): Promise<boolean> {
         } catch {}
       }
 
-      // Merge equipped state from remote (in case admin changed it)
-      if (remoteData.equipped) {
+      // Merge equipped state from remote (in case admin changed it) — only
+      // when the snapshot postdates our last local mutation, so a stale
+      // snapshot cannot re-equip an item we just changed locally.
+      if (remoteData.equipped && remoteIsNewerThanLocalMutation(remoteData)) {
         try {
           const localEq = safeParseJSON<{ theme: string; readerBg: string; frame: string; pet: string | null }>("teensBibleEquipped", { theme: "theme_twilight", readerBg: "reader_dark", frame: "frame_none", pet: null });
           // Only apply remote equipped if it references items the user owns
@@ -460,6 +568,49 @@ export async function syncFromFirebase(): Promise<boolean> {
           }
         } catch {}
       }
+
+      // Monotonic counters and append-only sets merge unconditionally:
+      // taking the max / union can only add, never rewind a local write —
+      // so chapters read or XP earned on another device still propagate
+      // even when the snapshot is too stale to overwrite scalars.
+      try {
+        if (remoteData.stats) {
+          const localXP = parseInt(localStorage.getItem("totalXP") || "0") || 0;
+          const remoteXP = remoteData.stats.totalXP || 0;
+          if (remoteXP > localXP) {
+            localStorage.setItem("totalXP", String(remoteXP));
+            anyMerged = true;
+            console.log(`[Sync] Merged XP from remote: ${localXP} → ${remoteXP}`);
+          }
+          const tb = safeParseJSON<any>("teensBible", {});
+          const qT = Math.max(tb.quizTotal || 0, remoteData.stats.quizTotal || 0);
+          const qC = Math.max(tb.quizCorrect || 0, remoteData.stats.quizCorrect || 0);
+          if (qT !== (tb.quizTotal || 0) || qC !== (tb.quizCorrect || 0)) {
+            tb.quizTotal = qT;
+            tb.quizCorrect = qC;
+            localStorage.setItem("teensBible", JSON.stringify(tb));
+            anyMerged = true;
+          }
+        }
+        if (remoteData.chaptersRead) {
+          for (const [book, chapters] of Object.entries(remoteData.chaptersRead)) {
+            const local = safeParseJSON<number[]>(`chaptersRead_${book}`, []);
+            const merged = Array.from(new Set([...local, ...(chapters || [])])).sort((a, b) => a - b);
+            if (merged.length !== local.length) {
+              localStorage.setItem(`chaptersRead_${book}`, JSON.stringify(merged));
+              anyMerged = true;
+            }
+          }
+        }
+        if (remoteData.watchedVideos) {
+          const local = safeParseJSON<string[]>("watchedVideos", []);
+          const merged = Array.from(new Set([...local, ...(remoteData.watchedVideos || [])]));
+          if (merged.length !== local.length) {
+            localStorage.setItem("watchedVideos", JSON.stringify(merged));
+            anyMerged = true;
+          }
+        }
+      } catch {}
 
       if (anyMerged) {
         console.log("[Sync] Merged remote data into local (local was newer)");
@@ -515,8 +666,8 @@ async function smartSyncToFirebase(): Promise<boolean> {
     // Read current remote state
     const snapshot = await get(ref(db, `userData/${uid}`));
     const remoteData = snapshot.val() as UserDataSnapshot | null;
-    
-    const localData = collectLocalData();
+
+    let localData = collectLocalData();
 
     // 🛡️ Corruption guard: if local looks empty but remote has real data, abort upload and restore instead
     if (remoteData) {
@@ -531,8 +682,21 @@ async function smartSyncToFirebase(): Promise<boolean> {
       }
     }
 
-    // If remote has higher gems (admin grant), preserve the higher value
-    if (remoteData?.stats?.gems !== undefined) {
+    // Re-collect immediately before merging/uploading: the remote read (and
+    // the guard above) can take seconds on a slow link, and a local mutation
+    // that landed in the meantime — a purchase, a quiz reward — must be in
+    // the uploaded snapshot, not overwritten by the one collected before it.
+    // (This is the exact window that uploaded the pre-read (770, 6346)
+    // snapshot over the read's +10 XP in the Dec 4 repro.)
+    localData = collectLocalData();
+
+    // If remote has higher gems (admin grant), preserve the higher value —
+    // but ONLY when the remote snapshot was collected after our last local
+    // mutation. The old unconditional rule is what un-deducted store
+    // purchases: a snapshot collected before the purchase (higher
+    // pre-purchase gems) beat the post-purchase local value. A genuine
+    // admin grant uploaded after our last mutation is still adopted.
+    if (remoteData?.stats?.gems !== undefined && remoteIsNewerThanLocalMutation(remoteData)) {
       const remoteGems = remoteData.stats.gems || 0;
       if (remoteGems > localData.stats.gems) {
         localData.stats.gems = remoteGems;
@@ -559,6 +723,10 @@ async function smartSyncToFirebase(): Promise<boolean> {
 
     // Now upload the merged data
     await set(ref(db, `userData/${uid}`), localData);
+
+    // The upload is now the freshest snapshot: record its timestamp locally
+    // so the download guard compares against a real baseline.
+    localStorage.setItem("lastSyncedAt", String(localData.lastSyncedAt));
 
     // Also update leaderboard-facing data
     const groupCode = localData.profile.groupCode || "GLOBAL";
@@ -701,14 +869,14 @@ export function scheduleSyncToFirebase() {
   // Debounce: wait 2 seconds after last change before syncing
   if (syncTimeout) clearTimeout(syncTimeout);
   syncTimeout = setTimeout(() => {
-    smartSyncToFirebase();
+    enqueueSync(smartSyncToFirebase);
   }, 2000);
 }
 
 // Immediate sync for critical operations (purchases, equips)
-export function immediateSyncToFirebase() {
+export function immediateSyncToFirebase(): Promise<boolean> {
   if (syncTimeout) clearTimeout(syncTimeout);
-  smartSyncToFirebase();
+  return enqueueSync(smartSyncToFirebase);
 }
 
 // Sync on page unload to prevent data loss
@@ -717,7 +885,7 @@ if (typeof window !== "undefined") {
     // Use sendBeacon-style sync or at least attempt sync
     if (syncTimeout) {
       clearTimeout(syncTimeout);
-      smartSyncToFirebase();
+      enqueueSync(smartSyncToFirebase);
     }
   });
 
@@ -725,7 +893,7 @@ if (typeof window !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden" && syncTimeout) {
       clearTimeout(syncTimeout);
-      smartSyncToFirebase();
+      enqueueSync(smartSyncToFirebase);
     }
   });
 }

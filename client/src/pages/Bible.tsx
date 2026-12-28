@@ -3470,6 +3470,13 @@ function QuizView({
   };
 
   const handleContinue = () => {
+    // Cancel the auto-finish timer first: without this, onFinish fires
+    // twice (once here, once when the 3500ms timer elapses) and the quiz
+    // reward (+10 XP / +3 gems) is granted twice.
+    if (autoFinishTimer) {
+      clearTimeout(autoFinishTimer);
+      setAutoFinishTimer(null);
+    }
     const isCorrect = selected === shuffled.correctIndex;
     onFinish(isCorrect);
   };
