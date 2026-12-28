@@ -1,7 +1,7 @@
 // ─── Heroes tab (Slice 4, Dec 28 2026) ───────────────────────────────────────
 // 12 heroes. Read a hero's key chapters to unlock them, take one with you
 // as your companion (Home card + daily challenge), and play their
-// mini-games. Daniel + David games are open now; the rest say
+// mini-games. 18 games are open now (Daniel–Ruth); the rest say
 // "Coming soon" — named and bright, never locked-looking.
 // English only, picture-first, no text walls, no quiz cards.
 
@@ -18,6 +18,10 @@ import {
 import GameShell, { PRESS } from "@/games/GameShell";
 import { DreamGame, LionsGame, VeggiesGame } from "@/games/DanielGames";
 import { CalmGame, SheepGame, SlingGame } from "@/games/DavidGames";
+import { CargoGame, DeepGame, StormGame } from "@/games/JonahGames";
+import { DoorGame, SeaGame, TabletsGame } from "@/games/MosesGames";
+import { HorseGame, NightGame, ThroneGame } from "@/games/EstherGames";
+import { CloseGame, CountGame, GleanGame } from "@/games/RuthGames";
 import { queuedToast } from "@/lib/toastQueue";
 
 function bookSlug(book: string) {
@@ -183,6 +187,30 @@ function renderGame(gameId: string, onEnd: (r: { score: number; won: boolean }) 
       return <CalmGame onEnd={onEnd} />;
     case "david-sheep":
       return <SheepGame onEnd={onEnd} />;
+    case "jonah-storm":
+      return <StormGame onEnd={onEnd} />;
+    case "jonah-cargo":
+      return <CargoGame onEnd={onEnd} />;
+    case "jonah-deep":
+      return <DeepGame onEnd={onEnd} />;
+    case "moses-sea":
+      return <SeaGame onEnd={onEnd} />;
+    case "moses-door":
+      return <DoorGame onEnd={onEnd} />;
+    case "moses-tablets":
+      return <TabletsGame onEnd={onEnd} />;
+    case "esther-throne":
+      return <ThroneGame onEnd={onEnd} />;
+    case "esther-night":
+      return <NightGame onEnd={onEnd} />;
+    case "esther-horse":
+      return <HorseGame onEnd={onEnd} />;
+    case "ruth-glean":
+      return <GleanGame onEnd={onEnd} />;
+    case "ruth-close":
+      return <CloseGame onEnd={onEnd} />;
+    case "ruth-count":
+      return <CountGame onEnd={onEnd} />;
     default:
       return null;
   }

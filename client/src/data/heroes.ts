@@ -4,9 +4,10 @@
 // book (Psalms alone is 150 chapters). Daniel keeps his original rule:
 // Daniel 6, one chapter. Everyone else: 2–3 core chapters of their story.
 //
-// Mini-games open in stages: Daniel + David (6 games) are playable now.
-// The other 30 are listed as "Coming soon" in the hero detail — bright and
-// named, not locked-looking. No multiple-choice quiz cards, ever (Dec 17).
+// Mini-games open in stages: Daniel, David, Jonah, Moses, Esther and Ruth
+// (18 games) are playable now (Slice 5a). The other 18 are listed as
+// "Coming soon" in the hero detail — bright and named, not locked-looking.
+// No multiple-choice quiz cards, ever (Dec 17).
 
 export interface UnlockChapter {
   book: string; // exact allBibleData book name, matches chaptersRead_<book>
@@ -165,9 +166,33 @@ export const HEROES: Hero[] = [
       "Give someone a second chance today.",
     ],
     games: [
-      soon("jonah-storm", "Storm at Sea", "⛈️"),
-      soon("jonah-cargo", "Cargo Overboard", "📦"),
-      soon("jonah-deep", "Down to the Deep", "🌊"),
+      {
+        id: "jonah-storm",
+        title: "Storm at Sea",
+        emoji: "⛈️",
+        story: "A storm is tearing the ship apart. Dodge the waves and cargo!",
+        stars: [350, 600, 800],
+        maxScore: 900,
+        playable: true,
+      },
+      {
+        id: "jonah-cargo",
+        title: "Cargo Overboard",
+        emoji: "📦",
+        story: "Throw the cargo into the sea to save the ship — but not sleeping Jonah!",
+        stars: [450, 750, 950],
+        maxScore: 1100,
+        playable: true,
+      },
+      {
+        id: "jonah-deep",
+        title: "Down to the Deep",
+        emoji: "🌊",
+        story: "Hold to float up, let go to sink. Reach the great fish!",
+        stars: [500, 850, 1100],
+        maxScore: 1300,
+        playable: true,
+      },
     ],
   },
   {
@@ -190,9 +215,33 @@ export const HEROES: Hero[] = [
       "Help someone who is stuck.",
     ],
     games: [
-      soon("moses-sea", "Part the Sea", "🌊"),
-      soon("moses-door", "Paint the Doorframes", "🚪"),
-      soon("moses-tablets", "Tablets", "🪨"),
+      {
+        id: "moses-sea",
+        title: "Part the Sea",
+        emoji: "🌊",
+        story: "Hold your staff high and part the sea so everyone can cross!",
+        stars: [450, 700, 880],
+        maxScore: 1000,
+        playable: true,
+      },
+      {
+        id: "moses-door",
+        title: "Paint the Doorframes",
+        emoji: "🚪",
+        story: "Paint every doorframe red before midnight!",
+        stars: [400, 650, 850],
+        maxScore: 950,
+        playable: true,
+      },
+      {
+        id: "moses-tablets",
+        title: "Tablets",
+        emoji: "🪨",
+        story: "The tablets broke. Drag every piece back to its shape!",
+        stars: [400, 650, 800],
+        maxScore: 900,
+        playable: true,
+      },
     ],
   },
   {
@@ -215,9 +264,33 @@ export const HEROES: Hero[] = [
       "Pray before a hard conversation.",
     ],
     games: [
-      soon("esther-throne", "Walk to the Throne", "👑"),
-      soon("esther-night", "The King's Sleepless Night", "📜"),
-      soon("esther-horse", "Horse Parade", "🐴"),
+      {
+        id: "esther-throne",
+        title: "Walk to the Throne",
+        emoji: "👑",
+        story: "Walk to the king — freeze when the guards look at you!",
+        stars: [400, 650, 820],
+        maxScore: 900,
+        playable: true,
+      },
+      {
+        id: "esther-night",
+        title: "The King's Sleepless Night",
+        emoji: "📜",
+        story: "The king cannot sleep. Find Mordecai's name before dawn!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
+      {
+        id: "esther-horse",
+        title: "Horse Parade",
+        emoji: "🐴",
+        story: "Mordecai rides through the city. Jump over everything in the way!",
+        stars: [500, 850, 1100],
+        maxScore: 1250,
+        playable: true,
+      },
     ],
   },
   {
@@ -240,9 +313,33 @@ export const HEROES: Hero[] = [
       "Work hard at one unglamorous job today.",
     ],
     games: [
-      soon("ruth-glean", "Glean the Field", "🌾"),
-      soon("ruth-close", "Stay Close", "🧺"),
-      soon("ruth-count", "Count the Grain", "🔢"),
+      {
+        id: "ruth-glean",
+        title: "Glean the Field",
+        emoji: "🌾",
+        story: "Gather the leftover wheat for Naomi. Watch out for stones!",
+        stars: [450, 750, 950],
+        maxScore: 1100,
+        playable: true,
+      },
+      {
+        id: "ruth-close",
+        title: "Stay Close",
+        emoji: "🧺",
+        story: "Follow Naomi home and keep the grain basket steady!",
+        stars: [350, 600, 800],
+        maxScore: 900,
+        playable: true,
+      },
+      {
+        id: "ruth-count",
+        title: "Count the Grain",
+        emoji: "🔢",
+        story: "Sheaves are tumbling down. Count them all!",
+        stars: [300, 550, 750],
+        maxScore: 900,
+        playable: true,
+      },
     ],
   },
   {
