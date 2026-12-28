@@ -1,12 +1,6 @@
-import { useState, useEffect, useMemo, useRef, useCallback, useSyncExternalStore } from "react";
+import { Fragment, useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { safeParseJSON } from "@/lib/safeStorage";
-import {
-  setToolbarHidden,
-  setNavHidden,
-  getToolbarHidden,
-  getNavHidden,
-  subscribeReaderChrome,
-} from "@/lib/readerChrome";
+import { setNavHidden } from "@/lib/readerChrome";
 import { useParams, useLocation } from "wouter";
 import {
   allBibleData,
@@ -28,7 +22,6 @@ import {
   READER_BACKGROUNDS,
 } from "@/data/storeItems";
 import FantasyIcon from "@/components/FantasyIcon";
-import { LiveStatsRow } from "@/components/StatBadges";
 
 const bookMeta: Record<string, { emoji: string; desc: string }> = {
   // NT
@@ -555,6 +548,7 @@ export default function Bible() {
     (localStorage.getItem("readerLang") as "en" | "ko") || "en",
   );
   const [collapsedCats, setCollapsedCats] = useState<Set<string>>(new Set());
+  const [bookQuery, setBookQuery] = useState("");
   const [openingBook, setOpeningBook] = useState<{ book: string; cat: string; gradient: string; emoji: string } | null>(null);
   const game = useGame();
 
@@ -822,175 +816,184 @@ export default function Bible() {
   }
 
   // Book list view
-  const filteredBooks = currentBooks;
+  const query = bookQuery.trim().toLowerCase();
+  const categoryOf = (bookName: string): string => {
+    for (const [cat, list] of Object.entries({ ...otCategories, ...ntCategories } as Record<string, string[]>)) {
+      if ((list as string[]).includes(bookName)) return cat;
+    }
+    return "Gospels";
+  };
+  // Search looks across both testaments, not just the selected one.
+  const searchResults = query
+    ? allBookNames.filter((b) => b.toLowerCase().includes(query))
+    : [];
 
-  return (
-    <div className="px-4 pt-6 space-y-4">
-      {/* Header: BIBLE ribbon art + LIVE stats row. The old
-          bible-header-full.webp baked fake numbers (4,200 XP / 2,450 gems)
-          into the image for every user — same class of bug already fixed
-          on Home and Store. */}
-      <div className="text-center">
-        <img
-          src="/art-assets/mockup/title-bible.webp"
-          alt="Bible"
-          className="mx-auto w-[260px] drop-shadow-[0_10px_12px_rgba(0,0,0,0.55)]"
-        />
-      </div>
-      <LiveStatsRow />
+  const openBook = (bookName: string, cat: string) => {
+    if (openingBook) return;
+    const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setView({ type: "chapters", book: bookName });
+      return;
+    }
+    setOpeningBook({
+      book: bookName,
+      cat,
+      gradient: getBookGradient(cat, bookName),
+      emoji: bookMeta[bookName]?.emoji || "📖",
+    });
+  };
 
-      {/* OT/NT Toggle */}
-      <div className="tb-panel tb-panel-glow grid grid-cols-2 gap-1 p-1 overflow-hidden">
-        <button
-          onClick={() => setTestament("ot")}
-          className={`py-3 rounded-xl text-sm font-black transition-all active:scale-95 ${
-            testament === "ot"
-              ? "tb-btn text-white"
-              : "tb-soft-button text-white/75"
-          }`}
+  // Book-shaped tile: cover with spine + page edge, medallion set into the
+  // cover (not floating above it), title on the cover, progress as a thin
+  // gold line at the foot. No chapter-count text (Dec 17 feedback).
+  const renderBookTile = (bookName: string, cat: string) => {
+    const meta = bookMeta[bookName];
+    const chapters = allBibleData[bookName] || [];
+    const read = game.getChaptersRead(bookName);
+    const progress = chapters.length > 0 ? Math.round((read.length / chapters.length) * 100) : 0;
+    const gradient = getBookGradient(cat, bookName);
+    return (
+      <div
+        key={bookName}
+        onClick={() => openBook(bookName, cat)}
+        className="relative min-w-0 cursor-pointer touch-manipulation select-none transition-transform duration-100 active:scale-[0.97] motion-reduce:transition-none"
+        title={bookName}
+        role="button"
+        tabIndex={0}
+        aria-label={bookName}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openBook(bookName, cat);
+          }
+        }}
+      >
+        {/* page block peeking out on the right */}
+        <div className="absolute inset-y-[5px] right-0 w-[7px] rounded-r-[4px] bg-[repeating-linear-gradient(90deg,#fff6dd_0_1px,#e8d9ae_1px_2px)] shadow-[1px_2px_5px_rgba(0,0,0,0.45)]" />
+        {/* cover */}
+        <div
+          className={`relative mr-[5px] flex h-[148px] flex-col items-center overflow-hidden rounded-l-[5px] rounded-r-[9px] bg-gradient-to-br ${gradient} px-2 pb-2.5 pt-3 shadow-[0_6px_14px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.22)] ${progress === 0 ? "opacity-90" : ""}`}
         >
-          Old Testament
-        </button>
-        <button
-          onClick={() => setTestament("nt")}
-          className={`py-3 rounded-xl text-sm font-black transition-all active:scale-95 ${
-            testament === "nt"
-              ? "tb-btn text-white"
-              : "tb-soft-button text-white/75"
-          }`}
-        >
-          New Testament
-        </button>
-      </div>
-
-      {/* Books by Category */}
-      {Object.entries(currentCategories).map(([cat, catBookNames]) => {
-        const catBooks = catBookNames.filter((b) => filteredBooks.includes(b));
-        if (catBooks.length === 0) return null;
-        const isCollapsed = collapsedCats.has(cat);
-        const catIcon =
-          cat === "Law"
-            ? "📜"
-            : cat === "History"
-              ? "⚔️"
-              : cat === "Poetry"
-                ? "🎵"
-                : cat === "Major Prophets"
-                  ? "🔥"
-                  : cat === "Minor Prophets"
-                    ? "📣"
-                    : cat === "Gospels"
-                      ? "✨"
-                      : cat === "Paul's Letters"
-                        ? "💌"
-                        : cat === "General Letters"
-                          ? "📜"
-                          : "🌟";
-
-        return (
-          <div key={cat}>
-            <button
-              onClick={() => toggleCategory(cat)}
-              className="w-full flex items-center justify-between py-2 active:scale-[0.99] transition-transform"
-            >
-              <h2 className="tb-title text-base font-bold">
-                {catIcon} {cat.toUpperCase()}
-              </h2>
-              <span className="text-white/45 text-xs">
-                {catBooks.length} book{catBooks.length === 1 ? "" : "s"} {isCollapsed ? "▶" : "▼"}
+          {/* spine */}
+          <div className="absolute inset-y-0 left-0 w-[9px] bg-black/35" />
+          <div className="absolute inset-y-0 left-[9px] w-[2px] bg-white/15" />
+          {/* medallion, seated in the cover */}
+          <div className="relative mt-0.5 flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-full bg-black/30 shadow-[inset_0_0_0_2px_rgba(255,224,130,0.75),inset_0_2px_6px_rgba(0,0,0,0.55),0_1px_0_rgba(255,255,255,0.18)]">
+            <span className="text-[24px] leading-none">{meta?.emoji || "📖"}</span>
+            {progress >= 100 && (
+              <span className="absolute -bottom-1 -right-1 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-[#2f9e44] text-[10px] font-black text-white shadow-[0_0_0_2px_rgba(0,0,0,0.35)]">
+                ✓
               </span>
-            </button>
-
-            {!isCollapsed && (
-              <div className="grid grid-cols-3 gap-3 mt-2">
-                {catBooks.map((bookName) => {
-                  const meta = bookMeta[bookName];
-                  const chapters = allBibleData[bookName] || [];
-                  const read = game.getChaptersRead(bookName);
-                  const progress =
-                    chapters.length > 0
-                      ? Math.round((read.length / chapters.length) * 100)
-                      : 0;
-                  const gradient = getBookGradient(cat, bookName);
-                  const accent = getBookAccent(cat);
-                  return (
-                    <div
-                      key={bookName}
-                      onClick={() => {
-                        if (openingBook) return;
-                        // respect reduced motion – instant
-                        const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-                        if (reduced) {
-                          setView({ type: "chapters", book: bookName });
-                          return;
-                        }
-                        setOpeningBook({ book: bookName, cat, gradient, emoji: meta?.emoji || "📖" });
-                      }}
-                      className={`tb-book-card min-h-[188px] p-3 text-center active:scale-[0.98] transition-transform cursor-pointer min-w-0 overflow-hidden border ${accent} ${progress === 0 ? "grayscale-[0.35] opacity-85" : ""} touch-manipulation select-none`}
-                      title={bookName}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          if (openingBook) return;
-                          setOpeningBook({ book: bookName, cat, gradient, emoji: meta?.emoji || "📖" });
-                        }
-                      }}
-                    >
-                      <div
-                        className={`mx-auto mb-2 flex h-16 w-16 items-center justify-center rounded-xl bg-gradient-to-br ${gradient} shadow-[inset_0_0_0_2px_rgba(255,220,110,0.25)] flex-shrink-0`}
-                      >
-                        <span className="text-[22px] select-none">
-                          {meta?.emoji || "📖"}
-                        </span>
-                      </div>
-                      <div className="min-w-0 flex flex-col items-center">
-                        <h3
-                          className="tb-title text-[13px] font-semibold leading-[1.25] min-w-0 w-full line-clamp-2 break-normal hyphens-none px-1"
-                          title={bookName}
-                          style={{ wordBreak: 'normal', overflowWrap: 'break-word', hyphens: 'none' as any, WebkitHyphens: 'none' as any }}
-                        >
-                          {bookName}
-                          {game.watchedVideos.includes(bookName) && (
-                            <span
-                              className="ml-1 text-[10px]"
-                              title="Video watched"
-                            >
-                              🎬
-                            </span>
-                          )}
-                        </h3>
-                        <div className="tb-progress mt-3 !h-3">
-                          <div
-                            className="tb-progress-fill"
-                            style={{ width: `${progress}%` }}
-                          />
-                        </div>
-                        <p className="mt-2 text-[11px] font-bold text-white/85 tabular-nums">
-                          {Number(read.length) || 0}/{chapters.length} chapters read
-                        </p>
-                        <div className="mx-auto mt-2 flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#9d5b0d] bg-[#15161c] text-sm shadow-[inset_0_0_0_1px_rgba(255,232,128,0.35)]">
-                          {/* ✅ only when the whole book is read. The old
-                              `progress > 0 ? "✅" : "🔒"` marked a book done
-                              after a single chapter, and the 🔒 was fake —
-                              tapping a "locked" book opened all its chapters.
-                              Partial progress is already shown by the bar
-                              and the "x/y chapters read" text above, so
-                              nothing is shown until the book is complete. */}
-                          {progress >= 100 ? "✅" : ""}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
             )}
           </div>
-        );
-      })}
+          <h3
+            className="mt-2 w-full px-0.5 text-center text-[13px] font-bold leading-[1.2] text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.6)] line-clamp-2"
+            title={bookName}
+          >
+            {bookName}
+            {game.watchedVideos.includes(bookName) && (
+              <span className="ml-1 text-[10px]" title="Video watched">🎬</span>
+            )}
+          </h3>
+          {/* progress line at the foot of the cover */}
+          <div className="mt-auto h-[5px] w-full overflow-hidden rounded-full bg-black/40 shadow-[inset_0_1px_2px_rgba(0,0,0,0.6)]">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#ffe9a3] to-[#e8a81c]"
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="px-4 pt-4 space-y-4">
+      {/* Search + OT/NT in one row. No big title, no stat bar (Dec 17). */}
+      <div className="flex items-center gap-2">
+        <label className="flex min-w-0 flex-1 items-center gap-2 rounded-full border border-white/15 bg-black/40 px-3.5 py-2.5">
+          <span aria-hidden className="text-sm text-white/50">🔍</span>
+          <input
+            type="search"
+            value={bookQuery}
+            onChange={(e) => setBookQuery(e.target.value)}
+            placeholder="Search books"
+            aria-label="Search books"
+            className="min-w-0 flex-1 bg-transparent text-[15px] font-semibold text-white placeholder:text-white/40 focus:outline-none"
+          />
+          {bookQuery && (
+            <button
+              onClick={() => setBookQuery("")}
+              aria-label="Clear search"
+              className="shrink-0 text-sm text-white/50 active:scale-90 transition-transform"
+            >
+              ✕
+            </button>
+          )}
+        </label>
+        <div className="flex shrink-0 rounded-full border border-white/15 bg-black/40 p-1" role="tablist" aria-label="Testament">
+          {(["ot", "nt"] as const).map((t) => (
+            <button
+              key={t}
+              role="tab"
+              aria-selected={testament === t}
+              onClick={() => setTestament(t)}
+              className={`rounded-full px-3.5 py-1.5 text-sm font-black transition-all duration-100 active:scale-95 motion-reduce:transition-none ${
+                testament === t ? "tb-btn text-white" : "text-white/60"
+              }`}
+            >
+              {t.toUpperCase()}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {query ? (
+        searchResults.length > 0 ? (
+          <div className="grid grid-cols-3 gap-3">
+            {searchResults.map((bookName) => renderBookTile(bookName, categoryOf(bookName)))}
+          </div>
+        ) : (
+          <p className="py-10 text-center text-sm font-semibold text-white/50">
+            No book matches “{bookQuery.trim()}”
+          </p>
+        )
+      ) : (
+        Object.entries(currentCategories).map(([cat, catBookNames]) => {
+          const catBooks = catBookNames.filter((b) => currentBooks.includes(b));
+          if (catBooks.length === 0) return null;
+          const isCollapsed = collapsedCats.has(cat);
+          const catIcon =
+            cat === "Law" ? "📜"
+            : cat === "History" ? "⚔️"
+            : cat === "Poetry" ? "🎵"
+            : cat === "Major Prophets" ? "🔥"
+            : cat === "Minor Prophets" ? "📣"
+            : cat === "Gospels" ? "✨"
+            : cat === "Paul's Letters" ? "💌"
+            : cat === "General Letters" ? "📜"
+            : "🌟";
+          return (
+            <div key={cat}>
+              <button
+                onClick={() => toggleCategory(cat)}
+                className="flex w-full items-center justify-between py-1.5 transition-transform duration-100 active:scale-[0.99] motion-reduce:transition-none"
+              >
+                <h2 className="tb-title text-[15px] font-bold">
+                  {catIcon} {cat.toUpperCase()}
+                </h2>
+                <span className="text-xs text-white/45">{isCollapsed ? "▶" : "▼"}</span>
+              </button>
+              {!isCollapsed && (
+                <div className="mt-1.5 grid grid-cols-3 gap-3">
+                  {catBooks.map((bookName) => renderBookTile(bookName, cat))}
+                </div>
+              )}
+            </div>
+          );
+        })
+      )}
       <div className="h-4" />
-      {/* Book open animation overlay – fixed, no layout shift */}
       {openingBook && (
         <BookOpenAnimation
           book={openingBook.book}
@@ -1062,7 +1065,6 @@ function BookDetailView({
             </span>
           )}
         </h1>
-        <p className="text-gray-400 text-sm">{meta?.desc}</p>
         <p className="tb-gold-text text-xs mt-1">
           {readChapters.length}/{chapters.length} chapters read
         </p>
@@ -1123,15 +1125,15 @@ function BookDetailView({
                   <span className="text-base">🎬</span>
                   <div className="text-left">
                     <div className="text-[13px] font-bold text-white">
-                      Watch Introduction
+                      Watch first · {book}
                     </div>
                     <div className="text-[11px] text-gray-400">
-                      BibleProject · 9 min
+                      Teenz Bible intro
                     </div>
                   </div>
                 </div>
                 <span className="xp-badge-pulse text-[11px] font-bold bg-gradient-to-r from-pink-500/20 to-[#8a530f]/10 text-pink-300 px-2.5 py-1 rounded-full">
-                  🎁 +15 XP
+                  🎁 +15 XP · +5 💎
                 </span>
               </div>
             </button>
@@ -1147,10 +1149,10 @@ function BookDetailView({
                 <span className="text-base">🎬</span>
                 <div className="text-left">
                   <div className="text-[13px] font-semibold text-gray-200">
-                    Introduction Video
+                    Watch first · {book}
                   </div>
                   <div className="text-[11px] text-gray-500">
-                    BibleProject · 9 min
+                    Teenz Bible intro
                   </div>
                 </div>
               </div>
@@ -1171,7 +1173,7 @@ function BookDetailView({
                 className="w-full px-3 py-2 flex items-center justify-between bg-[rgba(15,8,40,0.9)]"
               >
                 <span className="text-white text-sm font-bold flex items-center gap-2">
-                  🎬 Introduction Video
+                  🎬 Watch first · {book}
                   {hasWatched && (
                     <span className="text-green-400 text-[11px] font-normal">
                       ✓ Watched
@@ -1194,8 +1196,15 @@ function BookDetailView({
                     referrerPolicy="strict-origin-when-cross-origin"
                   />
                 </div>
-                <p className="text-gray-400 text-[10px] mt-2 text-center">
-                  BibleProject Overview · +15 XP for watching
+                <p className="mt-2 text-center">
+                  <a
+                    href={`https://www.youtube.com/watch?v=${ytId}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11px] text-gray-400 underline underline-offset-2"
+                  >
+                    Video not playing? Open in YouTube
+                  </a>
                 </p>
               </div>
             </div>
@@ -1208,31 +1217,61 @@ function BookDetailView({
         {chapters.map((ch, idx) => {
           const isRead = readChapters.includes(ch.num);
           const quizAvailable = hasQuiz(book, ch.num);
+          const isLastRead =
+            localStorage.getItem("lastReadBook") === book &&
+            parseInt(localStorage.getItem("lastReadChapter") || "0") === ch.num;
           return (
-            <button
-              key={ch.num}
-              onClick={() => {
-                if (openingChapter) return;
-                const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-                if (reduced) {
-                  onReadChapter(idx);
-                  return;
-                }
-                try { (navigator as any).vibrate?.(20); } catch {}
-                setOpeningChapter({ num: ch.num, idx });
-              }}
-              className={`p-2 rounded-xl text-center transition-all active:scale-95 relative touch-manipulation ${
-                isRead
-                  ? "tb-soft-button border border-[#8a530f]/50 text-white/75"
-                  : "bg-gray-800/40 border border-gray-700/30 text-gray-300 hover:border-[#8a530f]/30"
-              } ${openingChapter?.num === ch.num ? "ring-2 ring-[#ffef9c]/60 scale-[0.98]" : ""}`}
-            >
-              <div className="text-sm font-bold">{ch.num}</div>
-              {isRead && <div className="text-[7px] text-green-400">✓</div>}
-              {quizAvailable && (
-                <div className="absolute top-0.5 right-0.5 w-1.5 h-1.5 bg-yellow-400 rounded-full" />
+            <Fragment key={ch.num}>
+              <button
+                onClick={() => {
+                  if (openingChapter) return;
+                  const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+                  if (reduced) {
+                    onReadChapter(idx);
+                    return;
+                  }
+                  try { (navigator as any).vibrate?.(20); } catch {}
+                  setOpeningChapter({ num: ch.num, idx });
+                }}
+                aria-label={`${book} chapter ${ch.num}${isRead ? ", read" : ""}${isLastRead ? ", last read" : ""}`}
+                className={`relative rounded-xl p-2 text-center transition-transform duration-100 active:scale-95 motion-reduce:transition-none touch-manipulation ${
+                  isRead
+                    ? "tb-soft-button border border-[#8a530f]/50 text-white/75"
+                    : "bg-gray-800/40 border border-gray-700/30 text-gray-300 hover:border-[#8a530f]/30"
+                } ${isLastRead ? "ring-2 ring-cyan-300/80" : ""} ${openingChapter?.num === ch.num ? "ring-2 ring-[#ffef9c]/60 scale-[0.98]" : ""}`}
+              >
+                <div className="text-sm font-bold">{ch.num}</div>
+                {isRead && <div className="text-[8px] leading-none text-green-400">✓</div>}
+                {isLastRead && (
+                  <div className="text-[8px] font-bold leading-none text-cyan-300">last</div>
+                )}
+                {quizAvailable && (
+                  <div className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-yellow-400" />
+                )}
+              </button>
+              {/* The Chosen special row — only the confirmed mapping
+                  (John 2, the wedding at Cana = S1 E5 "The Wedding Gift").
+                  No other mappings exist in code/records, so none invented. */}
+              {book === "John" && ch.num === 2 && (
+                <a
+                  key="chosen-john-2"
+                  href="https://thechosen.tv"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="col-span-5 flex items-center justify-between rounded-xl border border-amber-400/40 bg-gradient-to-r from-amber-500/20 via-black/40 to-black/40 px-4 py-3 transition-transform duration-100 active:scale-[0.98] motion-reduce:transition-none"
+                >
+                  <span className="text-left">
+                    <span className="block text-sm font-bold text-white">
+                      🎬 Watch this scene in The Chosen
+                    </span>
+                    <span className="block text-[11px] text-white/60">
+                      Season 1 Episode 5 · The Wedding Gift · free
+                    </span>
+                  </span>
+                  <span className="text-lg text-amber-300">›</span>
+                </a>
               )}
-            </button>
+            </Fragment>
           );
         })}
       </div>
@@ -1432,21 +1471,8 @@ function ChapterReader({
   // Scroll-driven reader chrome: no taps needed.
   // Scroll down -> hide floating toolbar + bottom nav; scroll up -> show toolbar;
   // bottom nav returns only when leaving the chapter view.
-  const toolbarHidden = useSyncExternalStore(
-    subscribeReaderChrome,
-    getToolbarHidden,
-  );
-  // The bottom nav is hidden while reading (scroll down), so the floating
-  // toolbar must dock near the screen bottom then; the 5rem offset only
-  // applies while the nav is visible. Without this the toolbar floated
-  // 5rem up in mid-air and covered the last lines of the passage.
-  const readerNavHidden = useSyncExternalStore(
-    subscribeReaderChrome,
-    getNavHidden,
-  );
   useEffect(() => {
     setNavHidden(false);
-    setToolbarHidden(false);
     // The page scrolls on window (the chapter progress bar uses window.scrollY too)
     let lastY = window.scrollY;
     let ticking = false;
@@ -1460,11 +1486,9 @@ function ChapterReader({
         lastY = y;
         if (Math.abs(dy) > 800) return; // jump (e.g. chapter change) — ignore
         if (dy > 8) {
-          setToolbarHidden(true);
           setNavHidden(true);
         } else if (dy < -8 || y <= 0) {
-          setToolbarHidden(false);
-          // nav stays hidden until leaving the chapter view
+                // nav stays hidden until leaving the chapter view
         }
       });
     };
@@ -1472,8 +1496,7 @@ function ChapterReader({
     return () => {
       window.removeEventListener("scroll", handle);
       setNavHidden(false);
-      setToolbarHidden(false);
-    };
+      };
   }, [book, chapterIdx]);
   const [speechRate, setSpeechRate] = useState(
     parseFloat(localStorage.getItem("ttsRate") || "1"),
@@ -2716,9 +2739,17 @@ handleHdFailure(e?.message || "play failed");
         <h1 className="tb-gold-text text-xl font-black">
           {book} {chapter.num}
         </h1>
-        <button className="tb-gold-text text-2xl active:scale-95 transition-transform">
-          🔖
-        </button>
+        {quizAvailable ? (
+          <button
+            onClick={() => onOpenQuiz(book, chapter.num)}
+            aria-label="Take the chapter quiz"
+            className="tb-gold-text text-2xl transition-transform duration-100 active:scale-90 motion-reduce:transition-none"
+          >
+            🧠
+          </button>
+        ) : (
+          <span className="w-8" />
+        )}
       </div>
 
       {/* Reader BG Picker */}
@@ -2953,6 +2984,9 @@ handleHdFailure(e?.message || "play failed");
         <h3 className="text-[#d8aa46] text-sm mt-1.5 font-black">
           {chapter.title}
         </h3>
+        <p className="mt-1 text-[11px] font-medium text-white/40">
+          Teen paraphrase — easy words, same story.
+        </p>
         {marked ? (
           <div className="mt-2 inline-flex items-center gap-1 px-2 py-0.5 bg-green-500/20 border border-green-500/30 rounded-full">
             <span className="text-green-400 text-[10px]">✅ +10 XP earned</span>
@@ -2964,6 +2998,120 @@ handleHdFailure(e?.message || "play failed");
             </span>
           </div>
         )}
+      </div>
+
+      {/* Reader toolbar — in flow under the title, never floating over
+          the passage. Lang / font / listen / skin / verse numbers. */}
+      <div className="relative z-20 mx-auto mb-4 flex w-fit items-center gap-1 rounded-full px-3 py-1.5 shadow-lg"
+        style={{
+          backgroundColor: "rgba(30, 20, 50, 0.85)",
+          backdropFilter: "blur(12px)",
+          border: "1px solid rgba(139, 92, 246, 0.25)",
+        }}
+        data-translation-sheet={lang === "ko" ? "open" : undefined}
+      >
+        {/* Language toggle */}
+        <button
+          onClick={() => setLang(lang === "en" ? "ko" : "en")}
+          className="w-9 h-9 rounded-full flex items-center justify-center text-base active:scale-90 transition-transform hover:tb-soft-button"
+        >
+          {lang === "en" ? "🇰🇷" : "🇬🇧"}
+        </button>
+        {/* Font size */}
+        <div className="relative">
+          <button
+            onClick={() => setShowFontPopup(!showFontPopup)}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold text-white active:scale-90 transition-transform hover:tb-soft-button"
+          >
+            Aa
+          </button>
+          {showFontPopup && (
+            <div
+              className="absolute top-12 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3 py-2 rounded-xl shadow-xl"
+              style={{
+                backgroundColor: "rgba(30, 20, 50, 0.95)",
+                border: "1px solid rgba(139, 92, 246, 0.4)",
+              }}
+            >
+              <button
+                onClick={() => {
+                  setFontSize((f) => {
+                    const nv = Math.max(12, f - 2);
+                    localStorage.setItem("readerFontSize", String(nv));
+                    return nv;
+                  });
+                }}
+                className="w-8 h-8 rounded-lg tb-soft-button border border-[#8a530f]/40 text-xs font-bold text-white active:scale-95"
+              >
+                A-
+              </button>
+              <span className="text-white text-xs font-medium w-8 text-center">
+                {fontSize}
+              </span>
+              <button
+                onClick={() => {
+                  setFontSize((f) => {
+                    const nv = Math.min(28, f + 2);
+                    localStorage.setItem("readerFontSize", String(nv));
+                    return nv;
+                  });
+                }}
+                className="w-8 h-8 rounded-lg tb-soft-button border border-[#8a530f]/40 text-xs font-bold text-white active:scale-95"
+              >
+                A+
+              </button>
+            </div>
+          )}
+        </div>
+        {/* TTS */}
+        <button
+          onClick={
+            isSpeaking
+              ? pauseSpeech
+              : () => {
+                  try {
+                    if (!sessionStorage.getItem("ttsFromParaTip")) {
+                      sessionStorage.setItem("ttsFromParaTip", "1");
+                      toast(
+                        "🎧 Tip: tap a paragraph, then press 'Listen from here'",
+                        { duration: 3500 },
+                      );
+                    }
+                  } catch {}
+                  setPendingListenIdx(null);
+                  startSpeech(0);
+                }
+          }
+          className={`w-9 h-9 rounded-full flex items-center justify-center text-base active:scale-90 transition-transform ${
+            isSpeaking
+              ? "tb-soft-button text-white"
+              : "hover:tb-soft-button text-white"
+          }`}
+        >
+          {isSpeaking ? (isPaused ? "▶️" : "⏸️") : "🎧"}
+        </button>
+        {/* Reader skin */}
+        <button
+          onClick={() => setShowReaderPicker(!showReaderPicker)}
+          className="w-9 h-9 rounded-full flex items-center justify-center text-base active:scale-90 transition-transform hover:tb-soft-button"
+        >
+          🎨
+        </button>
+        {/* Verse numbers toggle */}
+        <button
+          onClick={() => {
+            const next = !showVerses;
+            setShowVerses(next);
+            localStorage.setItem("showVerseNumbers", String(next));
+          }}
+          className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold active:scale-90 transition-transform ${
+            showVerses
+              ? "bg-cyan-600/50 text-white"
+              : "hover:tb-soft-button tb-gold-text"
+          }`}
+        >
+          v.
+        </button>
       </div>
 
       {/* Chapter Content */}
@@ -3223,135 +3371,7 @@ handleHdFailure(e?.message || "play failed");
         )}
       </div>
 
-      {/* Bottom Floating Toolbar - higher z-index than pet per fix #8.
-          Auto-hides on scroll down, reappears on scroll up (no taps needed). */}
-      <div
-        className={`fixed left-1/2 -translate-x-1/2 z-[60] flex items-center gap-1 px-4 py-2.5 rounded-full shadow-2xl transition-all duration-300 ${
-          toolbarHidden
-            ? "translate-y-[250%] opacity-0 pointer-events-none"
-            : "translate-y-0 opacity-100"
-        }`}
-        style={{
-          // Dock near the bottom when the nav is hidden; clear the nav (5rem)
-          // when it is visible. The bottom spacer below is sized for the
-          // nav-visible case (the taller of the two).
-          bottom: readerNavHidden
-            ? "calc(1rem + env(safe-area-inset-bottom, 0px))"
-            : "calc(5rem + env(safe-area-inset-bottom, 0px))",
-          backgroundColor: "rgba(30, 20, 50, 0.92)",
-          backdropFilter: "blur(12px)",
-          border: "1px solid rgba(139, 92, 246, 0.25)",
-        }}
-        data-translation-sheet={lang === "ko" ? "open" : undefined}
-      >
-        {/* Language toggle */}
-        <button
-          onClick={() => setLang(lang === "en" ? "ko" : "en")}
-          className="w-9 h-9 rounded-full flex items-center justify-center text-base active:scale-90 transition-transform hover:tb-soft-button"
-        >
-          {lang === "en" ? "🇰🇷" : "🇬🇧"}
-        </button>
-        {/* Font size */}
-        <div className="relative">
-          <button
-            onClick={() => setShowFontPopup(!showFontPopup)}
-            className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold text-white active:scale-90 transition-transform hover:tb-soft-button"
-          >
-            Aa
-          </button>
-          {showFontPopup && (
-            <div
-              className="absolute bottom-12 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3 py-2 rounded-xl shadow-xl"
-              style={{
-                backgroundColor: "rgba(30, 20, 50, 0.95)",
-                border: "1px solid rgba(139, 92, 246, 0.4)",
-              }}
-            >
-              <button
-                onClick={() => {
-                  setFontSize((f) => {
-                    const nv = Math.max(12, f - 2);
-                    localStorage.setItem("readerFontSize", String(nv));
-                    return nv;
-                  });
-                }}
-                className="w-8 h-8 rounded-lg tb-soft-button border border-[#8a530f]/40 text-xs font-bold text-white active:scale-95"
-              >
-                A-
-              </button>
-              <span className="text-white text-xs font-medium w-8 text-center">
-                {fontSize}
-              </span>
-              <button
-                onClick={() => {
-                  setFontSize((f) => {
-                    const nv = Math.min(28, f + 2);
-                    localStorage.setItem("readerFontSize", String(nv));
-                    return nv;
-                  });
-                }}
-                className="w-8 h-8 rounded-lg tb-soft-button border border-[#8a530f]/40 text-xs font-bold text-white active:scale-95"
-              >
-                A+
-              </button>
-            </div>
-          )}
-        </div>
-        {/* TTS */}
-        <button
-          onClick={
-            isSpeaking
-              ? pauseSpeech
-              : () => {
-                  try {
-                    if (!sessionStorage.getItem("ttsFromParaTip")) {
-                      sessionStorage.setItem("ttsFromParaTip", "1");
-                      toast(
-                        "🎧 Tip: tap a paragraph, then press 'Listen from here'",
-                        { duration: 3500 },
-                      );
-                    }
-                  } catch {}
-                  setPendingListenIdx(null);
-                  startSpeech(0);
-                }
-          }
-          className={`w-9 h-9 rounded-full flex items-center justify-center text-base active:scale-90 transition-transform ${
-            isSpeaking
-              ? "tb-soft-button text-white"
-              : "hover:tb-soft-button text-white"
-          }`}
-        >
-          {isSpeaking ? (isPaused ? "▶️" : "⏸️") : "🎧"}
-        </button>
-        {/* Reader skin */}
-        <button
-          onClick={() => setShowReaderPicker(!showReaderPicker)}
-          className="w-9 h-9 rounded-full flex items-center justify-center text-base active:scale-90 transition-transform hover:tb-soft-button"
-        >
-          🎨
-        </button>
-        {/* Verse numbers toggle */}
-        <button
-          onClick={() => {
-            const next = !showVerses;
-            setShowVerses(next);
-            localStorage.setItem("showVerseNumbers", String(next));
-          }}
-          className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold active:scale-90 transition-transform ${
-            showVerses
-              ? "bg-cyan-600/50 text-white"
-              : "hover:tb-soft-button tb-gold-text"
-          }`}
-        >
-          v.
-        </button>
-      </div>
-      {/* Spacer for bottom toolbar — h-36 (144px) clears the toolbar in its
-          tallest position (5rem nav offset + ~56px toolbar height). The old
-          h-16 (64px) was shorter than the toolbar footprint, so the last
-          lines of the passage hid underneath it. */}
-      <div className="h-36" />
+      <div className="h-8" />
     </div>
   );
 }
@@ -3501,19 +3521,32 @@ function QuizView({
         <span className="w-11" />
       </div>
 
+      {/* One question per chapter — progress is 1 of 1, bar fills on answer */}
+      <div className="mb-5">
+        <p className="mb-1.5 text-center text-xs font-bold text-white/45">
+          Question 1 of 1
+        </p>
+        <div className="mx-auto h-1.5 w-40 overflow-hidden rounded-full bg-white/10">
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-[#ffe9a3] to-[#e8a81c] transition-all duration-300 motion-reduce:transition-none"
+            style={{ width: showResult ? "100%" : "12%" }}
+          />
+        </div>
+      </div>
+
       <div className="flex justify-center mb-7">
         <div className="inline-flex rounded-full bg-black/50 border border-white/20 p-1">
           <button
-            onClick={() => switchQuizLang("ko")}
-            className={`px-4 py-1.5 rounded-full text-sm font-black transition-all ${quizLang === "ko" ? "bg-[#c68a14] text-white" : "text-white/50"}`}
-          >
-            KO
-          </button>
-          <button
             onClick={() => switchQuizLang("en")}
-            className={`px-4 py-1.5 rounded-full text-sm font-black transition-all ${quizLang === "en" ? "bg-[#c68a14] text-white" : "text-white/50"}`}
+            className={`px-4 py-1.5 rounded-full text-sm font-black transition-all duration-100 active:scale-95 motion-reduce:transition-none ${quizLang === "en" ? "bg-[#c68a14] text-white" : "text-white/50"}`}
           >
             EN
+          </button>
+          <button
+            onClick={() => switchQuizLang("ko")}
+            className={`px-4 py-1.5 rounded-full text-sm font-black transition-all duration-100 active:scale-95 motion-reduce:transition-none ${quizLang === "ko" ? "bg-[#c68a14] text-white" : "text-white/50"}`}
+          >
+            KO
           </button>
         </div>
       </div>
