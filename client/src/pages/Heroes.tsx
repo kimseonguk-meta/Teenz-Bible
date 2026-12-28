@@ -1,8 +1,7 @@
 // ─── Heroes tab (Slice 4, Dec 28 2026) ───────────────────────────────────────
 // 12 heroes. Read a hero's key chapters to unlock them, take one with you
 // as your companion (Home card + daily challenge), and play their
-// mini-games. 18 games are open now (Daniel–Ruth); the rest say
-// "Coming soon" — named and bright, never locked-looking.
+// mini-games. All 36 games are open (12 heroes x 3, Slice 5b).
 // English only, picture-first, no text walls, no quiz cards.
 
 import { useEffect, useState } from "react";
@@ -22,6 +21,12 @@ import { CargoGame, DeepGame, StormGame } from "@/games/JonahGames";
 import { DoorGame, SeaGame, TabletsGame } from "@/games/MosesGames";
 import { HorseGame, NightGame, ThroneGame } from "@/games/EstherGames";
 import { CloseGame, CountGame, GleanGame } from "@/games/RuthGames";
+import { ArkGame, DoveGame, TwoGame } from "@/games/NoahGames";
+import { RoomGame, StarGame, TreasureGame } from "@/games/MaryGames";
+import { LetterGame, StackGame, TentGame } from "@/games/PaulGames";
+import { StonesGame, SunGame, TrumpetsGame } from "@/games/JoshuaGames";
+import { ChariotsGame, MarchGame, PalmGame } from "@/games/DeborahGames";
+import { FireGame, KeysGame, NetsGame } from "@/games/PeterGames";
 import { queuedToast } from "@/lib/toastQueue";
 
 function bookSlug(book: string) {
@@ -211,6 +216,42 @@ function renderGame(gameId: string, onEnd: (r: { score: number; won: boolean }) 
       return <CloseGame onEnd={onEnd} />;
     case "ruth-count":
       return <CountGame onEnd={onEnd} />;
+    case "noah-two":
+      return <TwoGame onEnd={onEnd} />;
+    case "noah-ark":
+      return <ArkGame onEnd={onEnd} />;
+    case "noah-dove":
+      return <DoveGame onEnd={onEnd} />;
+    case "mary-star":
+      return <StarGame onEnd={onEnd} />;
+    case "mary-room":
+      return <RoomGame onEnd={onEnd} />;
+    case "mary-treasure":
+      return <TreasureGame onEnd={onEnd} />;
+    case "paul-cargo":
+      return <StackGame onEnd={onEnd} />;
+    case "paul-tent":
+      return <TentGame onEnd={onEnd} />;
+    case "paul-letter":
+      return <LetterGame onEnd={onEnd} />;
+    case "joshua-trumpets":
+      return <TrumpetsGame onEnd={onEnd} />;
+    case "joshua-stones":
+      return <StonesGame onEnd={onEnd} />;
+    case "joshua-sun":
+      return <SunGame onEnd={onEnd} />;
+    case "deborah-chariots":
+      return <ChariotsGame onEnd={onEnd} />;
+    case "deborah-palm":
+      return <PalmGame onEnd={onEnd} />;
+    case "deborah-march":
+      return <MarchGame onEnd={onEnd} />;
+    case "peter-nets":
+      return <NetsGame onEnd={onEnd} />;
+    case "peter-fire":
+      return <FireGame onEnd={onEnd} />;
+    case "peter-keys":
+      return <KeysGame onEnd={onEnd} />;
     default:
       return null;
   }

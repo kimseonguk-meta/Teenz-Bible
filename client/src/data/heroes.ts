@@ -4,10 +4,8 @@
 // book (Psalms alone is 150 chapters). Daniel keeps his original rule:
 // Daniel 6, one chapter. Everyone else: 2–3 core chapters of their story.
 //
-// Mini-games open in stages: Daniel, David, Jonah, Moses, Esther and Ruth
-// (18 games) are playable now (Slice 5a). The other 18 are listed as
-// "Coming soon" in the hero detail — bright and named, not locked-looking.
-// No multiple-choice quiz cards, ever (Dec 17).
+// All 36 mini-games are playable (Slice 5b, Dec 28): 12 heroes x 3 games,
+// every mechanic different. No multiple-choice quiz cards, ever (Dec 17).
 
 export interface UnlockChapter {
   book: string; // exact allBibleData book name, matches chaptersRead_<book>
@@ -40,16 +38,6 @@ export interface Hero {
   challenges: string[];
   games: HeroGameDef[];
 }
-
-const soon = (id: string, title: string, emoji: string): HeroGameDef => ({
-  id,
-  title,
-  emoji,
-  story: "",
-  stars: [0, 0, 0],
-  maxScore: 0,
-  playable: false,
-});
 
 export const HEROES: Hero[] = [
   {
@@ -362,9 +350,33 @@ export const HEROES: Hero[] = [
       "Trust God's timing instead of rushing.",
     ],
     games: [
-      soon("noah-two", "Two by Two", "🦒"),
-      soon("noah-ark", "Build the Ark", "🪵"),
-      soon("noah-dove", "Dove Flight", "🕊️"),
+      {
+        id: "noah-two",
+        title: "Two by Two",
+        emoji: "🦒",
+        story: "The animals are coming two by two. Find every pair for the ark!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
+      {
+        id: "noah-ark",
+        title: "Build the Ark",
+        emoji: "🪵",
+        story: "Turn each beam to match the glowing frame and build the ark!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
+      {
+        id: "noah-dove",
+        title: "Dove Flight",
+        emoji: "🕊️",
+        story: "Fly the dove through the storm — bring back an olive branch!",
+        stars: [400, 650, 850],
+        maxScore: 1050,
+        playable: true,
+      },
     ],
   },
   {
@@ -386,9 +398,33 @@ export const HEROES: Hero[] = [
       "Sit quietly with God for two minutes.",
     ],
     games: [
-      soon("mary-star", "Follow the Star", "⭐"),
-      soon("mary-room", "No Room", "🏠"),
-      soon("mary-treasure", "Treasure These Things", "💛"),
+      {
+        id: "mary-star",
+        title: "Follow the Star",
+        emoji: "⭐",
+        story: "Follow the glowing path with the wise men to Bethlehem!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
+      {
+        id: "mary-room",
+        title: "No Room",
+        emoji: "🏠",
+        story: "Every inn is full. Find the stable door with the warm light!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
+      {
+        id: "mary-treasure",
+        title: "Treasure These Things",
+        emoji: "💛",
+        story: "Join the stars in order and treasure these things in your heart.",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
     ],
   },
   {
@@ -411,9 +447,33 @@ export const HEROES: Hero[] = [
       "Start again after a mistake — no giving up.",
     ],
     games: [
-      soon("paul-cargo", "Stack the Cargo", "📦"),
-      soon("paul-tent", "Tentmaker", "⛺"),
-      soon("paul-letter", "Letter Run", "✉️"),
+      {
+        id: "paul-cargo",
+        title: "Stack the Cargo",
+        emoji: "📦",
+        story: "Drop the crates from the crane and stack them straight!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
+      {
+        id: "paul-tent",
+        title: "Tentmaker",
+        emoji: "⛺",
+        story: "Paul made tents. Slide the pieces to finish the tent!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
+      {
+        id: "paul-letter",
+        title: "Letter Run",
+        emoji: "✉️",
+        story: "Deliver Paul's letters to every city, in order!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
     ],
   },
   {
@@ -436,9 +496,33 @@ export const HEROES: Hero[] = [
       "Remember one time God helped you. Thank him.",
     ],
     games: [
-      soon("joshua-trumpets", "Jericho Trumpets", "🎺"),
-      soon("joshua-stones", "Jordan Stones", "🪨"),
-      soon("joshua-sun", "Sun Stand Still", "☀️"),
+      {
+        id: "joshua-trumpets",
+        title: "Jericho Trumpets",
+        emoji: "🎺",
+        story: "Hold to fill your breath — blast in the green to crack the wall!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
+      {
+        id: "joshua-stones",
+        title: "Jordan Stones",
+        emoji: "🪨",
+        story: "Jump stone to stone across the Jordan. Time it with the ring!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
+      {
+        id: "joshua-sun",
+        title: "Sun Stand Still",
+        emoji: "☀️",
+        story: "Stop the sun in the golden zone so the battle can finish!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
     ],
   },
   {
@@ -460,9 +544,33 @@ export const HEROES: Hero[] = [
       "Thank a woman who leads well in your life.",
     ],
     games: [
-      soon("deborah-chariots", "Chariots in the Mud", "🛞"),
-      soon("deborah-palm", "Under the Palm", "🌴"),
-      soon("deborah-march", "Barak's March", "⛰️"),
+      {
+        id: "deborah-chariots",
+        title: "Chariots in the Mud",
+        emoji: "🛞",
+        story: "The chariots are stuck in the mud. Drag them to dry ground!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
+      {
+        id: "deborah-palm",
+        title: "Under the Palm",
+        emoji: "🌴",
+        story: "Deborah judged under the palm tree. Spell the words of victory!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
+      {
+        id: "deborah-march",
+        title: "Barak's March",
+        emoji: "⛰️",
+        story: "Left foot, right foot — march Barak's army up the mountain!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
     ],
   },
   {
@@ -485,9 +593,33 @@ export const HEROES: Hero[] = [
       "Trust Jesus and take one brave step.",
     ],
     games: [
-      soon("peter-nets", "Full Nets", "🐟"),
-      soon("peter-fire", "Tongues of Fire", "🔥"),
-      soon("peter-keys", "Keys of the Kingdom", "🔑"),
+      {
+        id: "peter-nets",
+        title: "Full Nets",
+        emoji: "🐟",
+        story: "Scoop up the fish — but don't overload the net or it will tear!",
+        stars: [400, 650, 850],
+        maxScore: 1050,
+        playable: true,
+      },
+      {
+        id: "peter-fire",
+        title: "Tongues of Fire",
+        emoji: "🔥",
+        story: "Guide each flame down onto a disciple's head!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
+      {
+        id: "peter-keys",
+        title: "Keys of the Kingdom",
+        emoji: "🔑",
+        story: "Turn the key to match each lock and open the kingdom doors!",
+        stars: [400, 650, 850],
+        maxScore: 1000,
+        playable: true,
+      },
     ],
   },
 ];
