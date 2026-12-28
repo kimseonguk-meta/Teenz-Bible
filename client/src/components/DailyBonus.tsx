@@ -3,6 +3,7 @@ import { queuedToast } from "@/lib/toastQueue";
 import { safeParseJSON, safeParseRaw } from "@/lib/safeStorage";
 import { toLocalDateKey } from "@/lib/utils";
 import { getReadingStreak } from "@/lib/readingReminders";
+import { awardGems, claimStreakMilestones, reconcileStreakShield, STREAK_MILESTONES } from "@/lib/economy";
 import {
   Dialog,
   DialogContent,
@@ -12,8 +13,9 @@ import {
 
 // ─── Daily Bonus Streak System ───────────────────────────────
 // Awards bonus gems for consecutive daily logins.
-// Streak milestones: Day 3 = +5, Day 7 = +15, Day 14 = +30, Day 30 = +50
-// Daily login (non-milestone) = +2 gems
+// Unified economy (Dec 28): daily login = +2 gems (inside the 300/day cap).
+// Reading-streak milestones: Day 7 = +30, Day 30 = +100, each once ever,
+// EXEMPT from the daily cap (economy.ts claimStreakMilestones).
 //
 // DISPLAYED streak vs LOGIN ledger (P0 fix, Nov 2026):
 // The number this modal shows — and the number the home badge shows — is
@@ -43,12 +45,7 @@ export interface StreakData {
   awardedMilestones?: number[];
 }
 
-const MILESTONES = [
-  { day: 3, gems: 5, emoji: "🔥" },
-  { day: 7, gems: 15, emoji: "⭐" },
-  { day: 14, gems: 30, emoji: "💫" },
-  { day: 30, gems: 50, emoji: "👑" },
-];
+const MILESTONES = STREAK_MILESTONES;
 
 function getToday(): string {
   return toLocalDateKey();
@@ -74,15 +71,6 @@ export function saveStreakData(data: StreakData) {
     localStorage.setItem("teensBible", JSON.stringify(teensBible));
   } catch {}
   window.dispatchEvent(new CustomEvent("streak-changed", { detail: getReadingStreak() }));
-}
-
-function addGemsDirectly(amount: number) {
-  try {
-    const data = safeParseJSON<any>("teensBible", {});
-    data.gems = (data.gems || 0) + amount;
-    localStorage.setItem("teensBible", JSON.stringify(data));
-    window.dispatchEvent(new CustomEvent("gems-changed", { detail: data.gems }));
-  } catch {}
 }
 
 function canClaimToday(): boolean {
@@ -113,21 +101,28 @@ function claimDailyBonus(): { streakData: StreakData; displayStreak: number; gem
   data.totalDaysClaimed += 1;
   data.longestStreak = Math.max(data.longestStreak, data.currentStreak);
 
+  // A held streak shield covers a single missed yesterday before we
+  // measure the streak, so the display and milestone check see it alive.
+  reconcileStreakShield();
+
   // Milestones are paid on the READING streak (the number the modal shows),
-  // not on the login count — and each milestone is paid once ever.
+  // not on the login count — each once ever, exempt from the daily cap.
+  // The legacy awarded-list is passed so users who already received the old
+  // Day 7/30 amounts are not paid twice.
   const displayStreak = getReadingStreak();
-  const awarded = Array.isArray(data.awardedMilestones) ? data.awardedMilestones : [];
-  const milestone = MILESTONES.find(m => m.day === displayStreak && !awarded.includes(m.day));
-  const gemsEarned = milestone ? milestone.gems : 2;
-  if (milestone) {
-    data.awardedMilestones = [...awarded, milestone.day];
+  const legacyAwarded = Array.isArray(data.awardedMilestones) ? data.awardedMilestones : [];
+  const milestone = claimStreakMilestones(displayStreak, legacyAwarded);
+  if (milestone.milestoneDay) {
+    data.awardedMilestones = Array.from(new Set([...legacyAwarded, milestone.milestoneDay]));
   }
+  // Daily login +2 goes through the cap gate like every other path.
+  const login = awardGems(2, "daily-login");
+  const gemsEarned = login.awarded + milestone.gems;
 
   claimedThisSession = true;
   saveStreakData(data);
-  addGemsDirectly(gemsEarned);
 
-  return { streakData: data, displayStreak, gemsEarned, isMilestone: !!milestone, milestoneDay: milestone?.day };
+  return { streakData: data, displayStreak, gemsEarned, isMilestone: milestone.gems > 0, milestoneDay: milestone.milestoneDay };
 }
 
 // ─── DailyBonus Component ────────────────────────────────────

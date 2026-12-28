@@ -21,6 +21,7 @@ import { db, ref, get, set, update, remove, serverTimestamp, auth, deleteUser } 
 import { safeParseJSON } from "./safeStorage";
 import { getReadingStreak } from "./readingReminders";
 import { toLocalDateKey } from "./utils";
+import { getEconomy, saveEconomy, mergeEconomy, type EconomyState } from "./economy";
 
 // ─── Types ──────────────────────────────────────────────────────
 interface UserDataSnapshot {
@@ -71,7 +72,14 @@ interface UserDataSnapshot {
     lastClaimDate: string;
     totalDaysClaimed: number;
     longestStreak: number;
+    awardedMilestones?: number[];
   };
+  // Unified economy (Slice 1): daily cap ledger, milestone/book-bonus
+  // guards, streak shield. Optional so old snapshots still parse.
+  economy?: EconomyState;
+  // Reading-streak dates (previously local-only, so the streak did not
+  // survive a device switch). Union-merged.
+  chapterReadDates?: string[];
   // Metadata
   lastSyncedAt: number;
   version: number;
@@ -219,7 +227,9 @@ function collectLocalData(): UserDataSnapshot {
   }
 
   // Daily streak
-  const dailyStreak = safeParseJSON<{ currentStreak: number; lastClaimDate: string; totalDaysClaimed: number; longestStreak: number }>("teensBibleDailyStreak", { currentStreak: 0, lastClaimDate: "", totalDaysClaimed: 0, longestStreak: 0 });
+  const dailyStreak = safeParseJSON<{ currentStreak: number; lastClaimDate: string; totalDaysClaimed: number; longestStreak: number; awardedMilestones?: number[] }>("teensBibleDailyStreak", { currentStreak: 0, lastClaimDate: "", totalDaysClaimed: 0, longestStreak: 0 });
+  const economy = getEconomy();
+  const chapterReadDates = safeParseJSON<string[]>("chapterReadDates", []);
 
   return {
     profile,
@@ -232,6 +242,8 @@ function collectLocalData(): UserDataSnapshot {
     settings,
     memeReactions,
     dailyStreak,
+    economy,
+    chapterReadDates,
     // The upload timestamp must be >= the last local mutation this snapshot
     // includes; otherwise a later download would (correctly, by the recency
     // rule) treat this snapshot as stale and refuse it.
@@ -335,6 +347,19 @@ function applyDataToLocal(data: UserDataSnapshot) {
     const teensBible = safeParseJSON<any>("teensBible", {});
     teensBible.streak = getReadingStreak();
     localStorage.setItem("teensBible", JSON.stringify(teensBible));
+  }
+
+  // Economy: monotonic parts union/max-merge; shield count follows the
+  // recency guard (applyDataToLocal only runs for snapshots collected
+  // after our last local mutation, so remoteIsNewer=true is correct here).
+  if (data.economy) {
+    saveEconomy(mergeEconomy(getEconomy(), data.economy, true));
+  }
+  // Reading dates: append-only union.
+  if (Array.isArray(data.chapterReadDates)) {
+    const local = safeParseJSON<string[]>("chapterReadDates", []);
+    const merged = Array.from(new Set([...local, ...data.chapterReadDates])).sort();
+    localStorage.setItem("chapterReadDates", JSON.stringify(merged));
   }
 }
 
@@ -607,6 +632,28 @@ export async function syncFromFirebase(): Promise<boolean> {
           const merged = Array.from(new Set([...local, ...(remoteData.watchedVideos || [])]));
           if (merged.length !== local.length) {
             localStorage.setItem("watchedVideos", JSON.stringify(merged));
+            anyMerged = true;
+          }
+        }
+      } catch {}
+
+      // Economy + reading dates merge even on the stale-snapshot path:
+      // union/max can only add. Shield count stays local unless the
+      // snapshot postdates our last local mutation.
+      try {
+        if (remoteData.economy) {
+          const before = JSON.stringify(getEconomy());
+          const mergedEco = mergeEconomy(getEconomy(), remoteData.economy, remoteIsNewerThanLocalMutation(remoteData));
+          if (JSON.stringify(mergedEco) !== before) {
+            saveEconomy(mergedEco);
+            anyMerged = true;
+          }
+        }
+        if (Array.isArray(remoteData.chapterReadDates)) {
+          const local = safeParseJSON<string[]>("chapterReadDates", []);
+          const merged = Array.from(new Set([...local, ...remoteData.chapterReadDates])).sort();
+          if (merged.length !== local.length) {
+            localStorage.setItem("chapterReadDates", JSON.stringify(merged));
             anyMerged = true;
           }
         }

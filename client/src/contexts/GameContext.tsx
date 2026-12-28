@@ -2,7 +2,8 @@ import { createContext, useContext, useState, useCallback, useEffect, ReactNode 
 import { toast } from "sonner";
 import { feedPet, getEquipped, getPetState, PETS } from "@/data/storeItems";
 import { safeParseJSON } from "@/lib/safeStorage";
-import { recordChapterReadToday, reconcileReminders } from "@/lib/readingReminders";
+import { recordChapterReadToday, reconcileReminders, getReadingStreak } from "@/lib/readingReminders";
+import { awardGems, claimBookCompleteBonus, claimStreakMilestones, reconcileStreakShield, type GemSource } from "@/lib/economy";
 
 // Dispatch sync event after data changes
 function dispatchSyncEvent() {
@@ -31,14 +32,14 @@ export interface GameState {
 interface GameContextType extends GameState {
   // Actions
   addXP: (amount: number) => void;
-  addGems: (amount: number) => void;
+  addGems: (amount: number, source?: GemSource) => number;
   spendGems: (amount: number) => boolean;
   setPlayerName: (name: string) => void;
   setClassName: (name: string) => void;
   buyItem: (type: "pet" | "theme" | "frame", id: string, price: number) => boolean;
   equipItem: (type: "pet" | "theme" | "frame", id: string) => void;
   getChaptersRead: (book: string) => number[];
-  markChapterRead: (book: string, chapterNum: number) => void;
+  markChapterRead: (book: string, chapterNum: number, totalChaptersInBook?: number) => void;
   getTotalChaptersRead: () => number;
   markVideoWatched: (book: string) => void;
   getWatchedVideos: () => string[];
@@ -155,13 +156,12 @@ export function GameProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const addGems = useCallback((amount: number) => {
-    setState(prev => {
-      const newGems = prev.gems + amount;
-      saveGems(newGems);
-      dispatchSyncEvent();
-      return { ...prev, gems: newGems };
-    });
+  // All gem earnings go through the unified economy gate (daily cap 300,
+  // mini-game cap 40/day). Returns gems actually paid (0 when capped).
+  const addGems = useCallback((amount: number, source: GemSource = "general"): number => {
+    const result = awardGems(amount, source);
+    setState(prev => ({ ...prev, gems: result.balance }));
+    return result.awarded;
   }, []);
 
   const spendGems = useCallback((amount: number): boolean => {
@@ -225,20 +225,42 @@ export function GameProvider({ children }: { children: ReactNode }) {
     return safeParseJSON<number[]>(`chaptersRead_${book}`, []);
   }, []);
 
-  const markChapterRead = useCallback((book: string, chapterNum: number) => {
+  const markChapterRead = useCallback((book: string, chapterNum: number, totalChaptersInBook?: number) => {
     const read = getChaptersRead(book);
     if (!read.includes(chapterNum)) {
       read.push(chapterNum);
       localStorage.setItem(`chaptersRead_${book}`, JSON.stringify(read));
       dispatchSyncEvent();
 
+      // Streak shield: cover a single missed yesterday before recording
+      // today, so the streak (and milestone check below) sees it as alive.
+      reconcileStreakShield();
       // Evening reminder bookkeeping: mark today as read, cancel tonight's reminders
       recordChapterReadToday();
       reconcileReminders().catch(() => {});
 
-      // Add XP and Gems for reading
+      // Add XP and Gems for reading (gems inside the daily cap)
       addXP(10);
-      addGems(5);
+      addGems(5, "reading");
+
+      // Streak milestones (7d +30, 30d +100, once ever, cap-exempt) are
+      // checked here too, not only on app open — reaching day 7 by reading
+      // today must pay today.
+      const milestone = claimStreakMilestones(getReadingStreak());
+      if (milestone.gems > 0) {
+        toast.success(`⭐ ${milestone.milestoneDay}-day streak! +${milestone.gems} 💎`);
+        setState(prev => ({ ...prev, gems: (safeParseJSON<any>("teensBible", {})?.gems || prev.gems) }));
+      }
+
+      // Finish-a-book bonus (+20, once per book ever, inside the cap).
+      // This was advertised in Store > Earn but never actually paid.
+      if (totalChaptersInBook && read.length >= totalChaptersInBook) {
+        const bonus = claimBookCompleteBonus(book);
+        if (!bonus.alreadyAwarded && bonus.awarded > 0) {
+          toast.success(`📚 You finished ${book}! +${bonus.awarded} 💎`);
+          setState(prev => ({ ...prev, gems: bonus.balance }));
+        }
+      }
 
       // Feed pet when reading a chapter. No equipped-pet gate: the pet is
       // fed by reading itself. The old `if (equipped.pet)` gate meant
@@ -312,8 +334,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
       const newWatched = [...prev.watchedVideos, book];
       localStorage.setItem("watchedVideos", JSON.stringify(newWatched));
       addXP(15);
-      addGems(5);
-      toast.success(`🎬 Video watched! +15 XP, +5 💎`);
+      const paid = addGems(5, "video");
+      toast.success(paid > 0 ? `🎬 Video watched! +15 XP, +${paid} 💎` : `🎬 Video watched! +15 XP`);
       dispatchSyncEvent();
       return { ...prev, watchedVideos: newWatched };
     });

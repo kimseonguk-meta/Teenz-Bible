@@ -21,6 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import FantasyIcon, { type FantasyIconName } from "@/components/FantasyIcon";
 import { GemsBadge } from "@/components/StatBadges";
+import { buyStreakShield, getShieldState, DAILY_GEM_CAP } from "@/lib/economy";
 
 // Pet stats/abilities data for detail popup
 const PET_STATS: Record<string, { personality: string; ability: string; lore: string; stats: { faith: number; wisdom: number; joy: number; courage: number } }> = {
@@ -70,6 +71,7 @@ export default function Store() {
   const [petFilter, setPetFilter] = useState<'all' | Rarity>('all');
   const [imgLoaded, setImgLoaded] = useState<Record<string, boolean>>({});
   const [storeReady, setStoreReady] = useState(false);
+  const [shield, setShield] = useState(getShieldState);
 
   // Memoize static lists per fix #5 to avoid re-render flicker
   const memoizedReaderBgs = useMemo(() => READER_BACKGROUNDS, []);
@@ -95,6 +97,7 @@ export default function Store() {
     const handler = () => {
       setGems(getGems());
       setInventory(getInventory());
+      setShield(getShieldState());
     };
     const eqHandler = () => setEquipped(getEquipped());
     window.addEventListener("gems-changed", handler);
@@ -127,6 +130,17 @@ export default function Store() {
     toast.success(`Equipped ${item.name}! ✨`);
     // Critical sync: equip changes must be saved immediately
     window.dispatchEvent(new CustomEvent("teensBibleCriticalSync"));
+  }, []);
+
+  const handleBuyShield = useCallback(() => {
+    const result = buyStreakShield();
+    if (result.success) {
+      toast.success(`🛡️ ${result.message}`);
+      setGems(getGems());
+      setShield(getShieldState());
+    } else {
+      toast.error(result.message);
+    }
   }, []);
 
   const handleUnequipPet = useCallback(() => {
@@ -247,6 +261,22 @@ export default function Store() {
         </div>
       </div>
 
+      {/* Streak Shield — covers one missed reading day (20 gems, 1/week) */}
+      <div className="p-3 rounded-xl bg-gradient-to-r from-sky-500/10 to-cyan-500/10 border border-sky-500/30 flex items-center gap-3">
+        <div className="w-11 h-11 shrink-0 rounded-xl bg-sky-500/20 flex items-center justify-center text-2xl">🛡️</div>
+        <div className="flex-1 min-w-0">
+          <p className="text-white text-sm font-bold">Streak Shield {shield.count > 0 ? `× ${shield.count}` : ""}</p>
+          <p className="text-gray-400 text-[11px] leading-snug">Miss a day? A shield keeps your reading streak alive. One per week.</p>
+        </div>
+        <button
+          onClick={handleBuyShield}
+          disabled={!shield.canBuyThisWeek}
+          className={`shrink-0 px-3 py-2 rounded-lg text-white text-[11px] font-bold transition-opacity ${shield.canBuyThisWeek ? "tb-btn-flat hover:opacity-90" : "bg-gray-700 text-gray-400"}`}
+        >
+          {shield.canBuyThisWeek ? `${shield.price} 💎` : "Bought ✓"}
+        </button>
+      </div>
+
       {/* Category Tabs */}
       <div className="flex gap-2 overflow-x-auto pb-2 -mx-4 px-4 teenz-scrollbar-hide">
         {tabs.map((tab) => (
@@ -347,8 +377,9 @@ export default function Store() {
                   <RarityBadge rarity={item.rarity} />
                 </div>
                 {/* Frame preview */}
-                <div className={`w-12 h-12 mx-auto rounded-full flex items-center justify-center text-xl tb-soft-button my-2 mt-5 cursor-pointer hover:scale-110 transition-transform ${item.frameClass}`} onClick={() => setPreviewItem(item)}>
-                  😎
+                <div className={`relative w-12 h-12 mx-auto rounded-full flex items-center justify-center bg-white/[0.06] my-2 mt-5 cursor-pointer hover:scale-110 transition-transform ${item.frameClass}`} onClick={() => setPreviewItem(item)}>
+                  <span className="text-lg leading-none" aria-hidden>👤</span>
+                  <span className="absolute -bottom-1 -right-1 text-sm leading-none drop-shadow" aria-hidden>{item.emoji}</span>
                 </div>
                 <p className="text-white text-[11px] sm:text-xs font-medium line-clamp-2 min-h-[2.2em] leading-tight break-words [overflow-wrap:anywhere] hyphens-auto w-full overflow-hidden cursor-pointer" onClick={() => setPreviewItem(item)} title={item.name}>{item.name}</p>
                 <div className="mt-2">
@@ -423,10 +454,10 @@ export default function Store() {
                 <div className="w-10 h-10 rounded-lg bg-orange-500/20 flex items-center justify-center text-xl">🔥</div>
                 <div className="flex-1">
                   <p className="text-white text-sm font-medium">Daily Login Streak</p>
-                  <p className="text-gray-500 text-xs">Open app daily! Milestones: Day 3/7/14/30</p>
+                  <p className="text-gray-500 text-xs">Open app daily! Streak milestones: 7 days +30, 30 days +100</p>
                 </div>
                 <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-orange-500/10 border border-orange-500/30">
-                  <span className="text-orange-300 text-xs font-bold">+2~50</span>
+                  <span className="text-orange-300 text-xs font-bold">+2</span>
                   <span className="text-xs">💎</span>
                 </div>
               </div>
@@ -493,6 +524,8 @@ export default function Store() {
           <div className="mt-6 p-4 rounded-xl tb-panel tb-panel-glow border border-[#8a530f]/20">
             <p className="tb-gold-text text-sm font-bold mb-2">💡 Pro Tips</p>
             <ul className="text-gray-400 text-xs space-y-1.5">
+              <li>• You can earn up to {DAILY_GEM_CAP} gems a day (streak milestones don't count toward the cap)</li>
+              <li>• A Streak Shield (20 💎, once a week) covers one missed day</li>
               <li>• Read consistently every day to maximize gem earnings</li>
               <li>• Quizzes are available after reading each chapter</li>
               <li>• Each book has an intro video — watch them all for bonus gems!</li>
@@ -609,8 +642,9 @@ export default function Store() {
 
           {previewItem.category === "frames" && (
             <div className="flex flex-col items-center gap-4" onClick={(e) => e.stopPropagation()}>
-              <div className={`w-28 h-28 rounded-full flex items-center justify-center text-5xl tb-soft-button ${previewItem.frameClass}`}>
-                😎
+              <div className={`relative w-28 h-28 rounded-full flex items-center justify-center bg-white/[0.06] ${previewItem.frameClass}`}>
+                <span className="text-5xl leading-none" aria-hidden>👤</span>
+                <span className="absolute -bottom-1 -right-1 text-3xl leading-none drop-shadow" aria-hidden>{previewItem.emoji}</span>
               </div>
               <div className="text-center">
                 <p className="text-white text-sm">Your avatar with</p>
@@ -619,8 +653,9 @@ export default function Store() {
               {/* Show on leaderboard mock */}
               <div className="w-64 p-3 rounded-xl bg-white/[0.03] border border-[#8a530f]/20">
                 <div className="flex items-center gap-3">
-                  <div className={`w-10 h-10 rounded-full flex items-center justify-center text-lg tb-soft-button ${previewItem.frameClass}`}>
-                    😎
+                  <div className={`relative w-10 h-10 rounded-full flex items-center justify-center bg-white/[0.06] ${previewItem.frameClass}`}>
+                    <span className="text-base leading-none" aria-hidden>👤</span>
+                    <span className="absolute -bottom-0.5 -right-0.5 text-xs leading-none" aria-hidden>{previewItem.emoji}</span>
                   </div>
                   <div className="flex-1">
                     <p className="text-white text-xs font-bold">You</p>

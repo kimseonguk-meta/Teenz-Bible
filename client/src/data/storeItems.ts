@@ -493,7 +493,15 @@ export function ownsItem(itemId: string): boolean {
   return getInventory().ownedItems.includes(itemId);
 }
 
-export function purchaseItem(itemId: string, price: number): { success: boolean; message: string } {
+export function purchaseItem(itemId: string, _displayedPrice: number): { success: boolean; message: string } {
+  // The catalog is the single source of truth for price: the amount charged
+  // always comes from here, never from a caller-supplied number, so the
+  // price on screen and the price deducted cannot drift apart.
+  const item = [...READER_BACKGROUNDS, ...PROFILE_FRAMES, ...PETS].find(i => i.id === itemId);
+  if (!item) {
+    return { success: false, message: "Item not found." };
+  }
+  const price = item.price;
   // Check gems
   const gems = getGems();
   if (gems < price) {

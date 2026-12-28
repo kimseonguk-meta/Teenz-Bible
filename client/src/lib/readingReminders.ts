@@ -67,6 +67,14 @@ export function isNativeApp(): boolean {
 export function getReadingStreak(): number {
   try {
     const dates = new Set(safeParse<string[]>(READ_DATES_KEY, []));
+    // Streak-shield covered dates count as read days (economy.ts). Read the
+    // key directly here to avoid an import cycle (economy never imports this
+    // module; this module must not import economy either).
+    try {
+      const eco = safeParse<any>("teensBibleEconomy", null);
+      const covered: string[] = Array.isArray(eco?.shield?.coveredDates) ? eco.shield.coveredDates : [];
+      for (const d of covered) dates.add(d);
+    } catch {}
     if (!(dates instanceof Set) || dates.size === 0) return 0;
     let streak = 0;
     const d = new Date();

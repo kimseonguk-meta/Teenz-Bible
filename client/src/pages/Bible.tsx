@@ -664,8 +664,8 @@ export default function Bible() {
 
           if (correct) {
             game.addXP(10);
-            game.addGems(3);
-            toast.success(`🎉 Correct! +10 XP, +3 Gems!`);
+            const paid = game.addGems(3, "quiz");
+            toast.success(paid > 0 ? `🎉 Correct! +10 XP, +${paid} Gems!` : `🎉 Correct! +10 XP (daily gem cap reached)`);
           } else {
             toast.error("Not quite! The correct answer was highlighted.");
           }
@@ -1945,7 +1945,7 @@ function ChapterReader({
     if (!finishedChapter || markedRef.current) return;
     markedRef.current = true;
     setMarked(true);
-    game.markChapterRead(book, finishedChapter.num);
+    game.markChapterRead(book, finishedChapter.num, chapters.length);
     if (navigator.vibrate) navigator.vibrate([50, 30, 80]);
     window.dispatchEvent(new CustomEvent("pet-chapter-complete"));
     setShowCelebration(true);
@@ -2599,7 +2599,7 @@ handleHdFailure(e?.message || "play failed");
         return;
       }
       // If elapsed is between 5s and 18s but no consecutive fast scrolls, allow but don't warn
-      game.markChapterRead(book, chapter.num);
+      game.markChapterRead(book, chapter.num, chapters.length);
       setMarked(true);
       markedRef.current = true;
       // Haptic feedback on chapter complete
