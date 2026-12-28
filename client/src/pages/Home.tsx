@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useRef } from "react";
 import { safeParseJSON } from "@/lib/safeStorage";
 import { toLocalDateKey } from "@/lib/utils";
 import { Filesystem, Directory } from '@capacitor/filesystem';
@@ -12,14 +12,25 @@ interface SaveToPhotosPlugin {
 }
 const SaveToPhotos = registerPlugin<SaveToPhotosPlugin>('SaveToPhotos');
 import { useLocation } from "wouter";
-import { getEquipped, PETS, PROFILE_FRAMES, getPetState, getPetMoodEmoji } from "@/data/storeItems";
-import { getPetDefaultSprite, getPetCardArt } from "@/data/petSprites";
+import { getEquipped, PETS, getPetState, getPetMoodEmoji } from "@/data/storeItems";
+import { getPetCardArt } from "@/data/petSprites";
 import { queuedToast } from "@/lib/toastQueue";
 import { isLinkedToGoogle, linkOrSignInWithGoogle } from "@/lib/googleAuth";
 import { isLinkedToApple, linkOrSignInWithApple } from "@/lib/appleAuth";
 import { celebrateLogin } from "@/lib/celebration";
-import FantasyIcon from "@/components/FantasyIcon";
-import { LiveStatsRow } from "@/components/StatBadges";
+import { getTodaysVerse } from "@/data/dailyVerses";
+import { shareVerseCard } from "@/lib/verseCard";
+import { claimQuestReward, getEconomy } from "@/lib/economy";
+import {
+  AMEN_TARGETS,
+  DAILY_QUESTS,
+  collectMeme,
+  getAmenDoneToday,
+  getHomeState,
+  getKeepReadingTarget,
+  getQuestProgress,
+  toggleAmenToday,
+} from "@/lib/homeState";
 import {
   isNativeApp as isNativeAppForReminders,
   wasReminderAsked,
@@ -28,9 +39,25 @@ import {
   currentHour,
   isEveningBannerDismissedToday,
   dismissEveningBannerToday,
+  getReadingStreak,
 } from "@/lib/readingReminders";
 
-// ─── Evening reading reminder UI ─────────────────────────────────────
+// ─── Home renewal (Slice 2, Dec 28 2026) ────────────────────────────────────
+// Purpose: teens (1) read easily, (2) come back for fun. Order on screen:
+// Keep Reading -> Today's Quests -> Today's Verse (+Amen) -> Meme -> pet /
+// quick actions. No top stat bar (Dec 17 feedback), no XP bar, no stats
+// grid, no text-heavy explanations. Story rail / social is deliberately
+// NOT here — it needs a moderation review first (next update).
+
+// Apple-design press feedback: respond on pointer-down (:active), small
+// scale, fast ease-out, nothing under reduced motion.
+const PRESS = "transition-transform duration-100 ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100";
+
+function bookSlug(book: string) {
+  return book.toLowerCase().replace(/\s+/g, "-");
+}
+
+// ─── Evening reading reminder UI ─────────────────────────────────────────────
 // Native (iOS app): opt-in card -> system permission -> 6pm/8pm local notifications.
 // Web/PWA: evening banner (no reliable scheduled push on web).
 
@@ -53,7 +80,7 @@ function ReminderOptInCard() {
       </div>
       <button
         disabled={busy}
-        className="tb-btn px-4 py-2 text-[13px] flex-shrink-0 disabled:opacity-50"
+        className={`tb-btn px-4 py-2 text-[13px] flex-shrink-0 disabled:opacity-50 ${PRESS}`}
         onClick={async () => {
           setBusy(true);
           try {
@@ -91,7 +118,7 @@ function EveningBanner({ onNavigate }: { onNavigate: (p: string) => void }) {
         {"You haven't done today's Bible reading yet"}
       </p>
       <button
-        className="tb-btn px-4 py-2 text-[13px] flex-shrink-0"
+        className={`tb-btn px-4 py-2 text-[13px] flex-shrink-0 ${PRESS}`}
         onClick={() => onNavigate("/bible")}
       >
         {"Read Now"}
@@ -111,33 +138,9 @@ function EveningBanner({ onNavigate }: { onNavigate: (p: string) => void }) {
 }
 
 function getPlayerName() { return localStorage.getItem("playerName") || ""; }
-function getTotalXP() { return parseInt(localStorage.getItem("totalXP") || "0") || 0; }
-function getGems() {
-  const data = safeParseJSON<any>("teensBible", {});
-  return data.gems || 0;
-}
-function getChaptersRead() {
-  let total = 0;
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (key?.startsWith("chaptersRead_")) {
-      const arr = safeParseJSON<number[]>(key, []);
-      total += arr.length;
-    }
-  }
-  return total;
-}
-function getLevel(xp: number) {
-  if (xp >= 5000) return { name: "Master", level: 10, next: 999999 };
-  if (xp >= 3000) return { name: "Champion", level: 8, next: 5000 };
-  if (xp >= 2000) return { name: "Scholar", level: 6, next: 3000 };
-  if (xp >= 1000) return { name: "Explorer", level: 5, next: 2000 };
-  if (xp >= 500) return { name: "Reader", level: 3, next: 1000 };
-  if (xp >= 100) return { name: "Beginner", level: 2, next: 500 };
-  return { name: "Newbie", level: 1, next: 100 };
-}
 
-// Real meme images hosted on Firebase (same as old app)
+// Real meme images hosted on Firebase (same as old app). This array is the
+// daily meme audit's source of truth — do not reorder or trim it here.
 const MEME_BASE_URL = "https://teens-bible-94271.web.app/memes/";
 const memeUrls = [
     "meme_001.jpg",
@@ -230,89 +233,88 @@ const memeUrls = [
     "meme_124.jpg"
   ];
 
-// Seasonal memes (disabled - no seasonal files currently)
-const seasonalMemes: Record<string, string[]> = {
-};
-
-function getActiveSeason(): string | null {
-  const now = new Date();
-  const month = now.getMonth() + 1;
-  const day = now.getDate();
-  if (month === 12 || (month === 1 && day <= 6)) return "christmas";
-  if ((month === 3 && day >= 15) || month === 4) return "easter";
-  if ((month === 2 && day >= 15) || (month === 3 && day < 15)) return "lent";
-  if (month === 11) return "thanksgiving";
-  if ((month === 8 && day >= 15) || (month === 9 && day <= 15)) return "backtoschool";
-  if (month === 2 && day >= 20 && day <= 28) return "backtoschool";
-  return null;
-}
-
-function getDailyMemeUrl(): string {
-  let allMemes = [...memeUrls];
-  const season = getActiveSeason();
-  if (season && seasonalMemes[season]) {
-    allMemes = allMemes.concat(seasonalMemes[season]);
-  }
+function getDailyMemeFilename(): string {
   const dayOfYear = Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000);
-  const idx = dayOfYear % allMemes.length;
-  return MEME_BASE_URL + allMemes[idx];
-}
-
-function ProgressRing({ progress, size = 90, strokeWidth = 7 }: { progress: number; size?: number; strokeWidth?: number }) {
-  const radius = (size - strokeWidth) / 2;
-  const circumference = radius * 2 * Math.PI;
-  const offset = circumference - (progress / 100) * circumference;
-  return (
-    <svg width={size} height={size} className="transform -rotate-90">
-      <circle cx={size/2} cy={size/2} r={radius} stroke="rgba(255,215,0,0.15)" strokeWidth={strokeWidth} fill="none" />
-      <circle cx={size/2} cy={size/2} r={radius} stroke="url(#pgr-gold)" strokeWidth={strokeWidth} fill="none"
-        strokeDasharray={circumference} strokeDashoffset={offset} strokeLinecap="round" className="transition-all duration-700" />
-      <defs><linearGradient id="pgr-gold" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stopColor="#fff0a7"/><stop offset="100%" stopColor="#a15a08"/></linearGradient></defs>
-    </svg>
-  );
+  return memeUrls[dayOfYear % memeUrls.length];
 }
 
 export default function Home() {
   const [, setLocation] = useLocation();
   const playerName = getPlayerName();
-  const [totalXP, setTotalXP] = useState(() => getTotalXP());
-  const [chaptersRead, setChaptersRead] = useState(() => getChaptersRead());
-  const [gems, setGems] = useState(() => getGems());
-  const level = getLevel(totalXP);
-  const xpProgress = Math.min(100, (totalXP / level.next) * 100);
+  // Re-derive everything from storage on any data change (quest progress,
+  // claims, collection, keep-reading target all read real records).
+  const [, setTick] = useState(0);
+  const bump = () => setTick((t) => t + 1);
 
-  // Keep XP / gems / chapters in sync with storage / game events
   useEffect(() => {
-    const sync = () => {
-      setTotalXP(getTotalXP());
-      setGems(getGems());
-      setChaptersRead(getChaptersRead());
-    };
-    const onStorage = (e: StorageEvent) => {
-      if (!e.key || e.key.includes("totalXP") || e.key.includes("teensBible") || e.key.startsWith("chaptersRead_")) sync();
-    };
+    const onStorage = () => bump();
     window.addEventListener("storage", onStorage as any);
-    window.addEventListener("teensBibleDataChanged", sync as any);
-    window.addEventListener("gems-changed", sync as any);
-    window.addEventListener("xp-changed", sync as any);
-    window.addEventListener("sync-restored", sync as any);
-    const iv = setInterval(sync, 2000);
+    window.addEventListener("teensBibleDataChanged", bump as any);
+    window.addEventListener("gems-changed", bump as any);
+    window.addEventListener("sync-restored", bump as any);
+    const iv = setInterval(bump, 3000);
     return () => {
       window.removeEventListener("storage", onStorage as any);
-      window.removeEventListener("teensBibleDataChanged", sync as any);
-      window.removeEventListener("gems-changed", sync as any);
-      window.removeEventListener("xp-changed", sync as any);
-      window.removeEventListener("sync-restored", sync as any);
+      window.removeEventListener("teensBibleDataChanged", bump as any);
+      window.removeEventListener("gems-changed", bump as any);
+      window.removeEventListener("sync-restored", bump as any);
       clearInterval(iv);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const memeUrl = getDailyMemeUrl();
+  const today = toLocalDateKey();
+  const keepReading = getKeepReadingTarget();
+  const verse = getTodaysVerse();
+  const amenDone = getAmenDoneToday(today);
+  const questProgress = getQuestProgress(today);
+  const questClaims = getEconomy(today).daily.questClaims;
+  const streak = getReadingStreak();
 
-  // Meme fullscreen viewer state
+  // Claim quest rewards the moment progress shows a quest complete.
+  // claimQuestReward is once-per-quest-per-day, so re-renders and the
+  // 3s refresh tick cannot double-pay.
+  const claimingRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    for (const quest of DAILY_QUESTS) {
+      const done = (questProgress[quest.id] || 0) >= quest.goal;
+      if (!done || questClaims.includes(quest.id) || claimingRef.current.has(quest.id)) continue;
+      claimingRef.current.add(quest.id);
+      const result = claimQuestReward(quest.id, quest.gems, today);
+      if (!result.alreadyClaimed) {
+        if (navigator.vibrate) navigator.vibrate([40, 30, 60]);
+        queuedToast.success(
+          result.awarded > 0
+            ? `${quest.emoji} ${quest.title} done! +${result.awarded} 💎`
+            : `${quest.emoji} ${quest.title} done! (daily gem cap reached)`,
+          { duration: 3000, style: { bottom: "5rem" } },
+        );
+      }
+      bump();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(questProgress), questClaims.join(","), today]);
+
+  const [sharingVerse, setSharingVerse] = useState(false);
+  const handleShareVerse = async () => {
+    if (sharingVerse) return;
+    setSharingVerse(true);
+    try {
+      const how = await shareVerseCard(verse);
+      queuedToast.success(how === "shared" ? "Verse card shared! 📤" : "Verse card saved! 📥", { style: { bottom: "5rem" } });
+    } catch (err: any) {
+      if (err?.name !== "AbortError") {
+        queuedToast.error("Could not share the verse card", { style: { bottom: "5rem" } });
+      }
+    } finally {
+      setSharingVerse(false);
+    }
+  };
+
+  const memeFilename = getDailyMemeFilename();
+  const memeUrl = MEME_BASE_URL + memeFilename;
+  const collectedCount = getHomeState().collectedMemes.filter((f) => memeUrls.includes(f)).length;
   const [memeFullscreen, setMemeFullscreen] = useState(false);
-
-  // Meme reactions state
   const [memeLoaded, setMemeLoaded] = useState(false);
   const [memeError, setMemeError] = useState(false);
   const [reactions, setReactions] = useState<Record<string, number>>(() => {
@@ -320,36 +322,41 @@ export default function Home() {
   });
   const [userReaction, setUserReaction] = useState<string | null>(() => localStorage.getItem("memeUserReaction_" + toLocalDateKey()));
   const handleReaction = (emoji: string) => {
-    const today = toLocalDateKey();
     const newReactions = { ...reactions };
     if (userReaction) { newReactions[userReaction] = Math.max(0, (newReactions[userReaction] || 1) - 1); }
-    if (userReaction === emoji) { setUserReaction(null); localStorage.removeItem("memeUserReaction_" + today); }
-    else { newReactions[emoji] = (newReactions[emoji] || 0) + 1; setUserReaction(emoji); localStorage.setItem("memeUserReaction_" + today, emoji); }
-    setReactions(newReactions); localStorage.setItem("memeReactions", JSON.stringify(newReactions));
+    if (userReaction === emoji) {
+      setUserReaction(null);
+      localStorage.removeItem("memeUserReaction_" + today);
+    } else {
+      newReactions[emoji] = (newReactions[emoji] || 0) + 1;
+      setUserReaction(emoji);
+      localStorage.setItem("memeUserReaction_" + today, emoji);
+      // Reacting collects today's meme (Collected n/88).
+      collectMeme(memeFilename);
+    }
+    setReactions(newReactions);
+    localStorage.setItem("memeReactions", JSON.stringify(newReactions));
+    window.dispatchEvent(new CustomEvent("teensBibleDataChanged"));
+    bump();
   };
 
-  const greeting = playerName ? `Hey ${playerName}!` : "Hey there!";
   const equipped = getEquipped();
   const equippedPet = PETS.find(p => p.id === equipped.pet);
-  const equippedFrame = PROFILE_FRAMES.find(f => f.id === equipped.frame);
-  // Pet mood (reactive — updates when pet is fed etc.)
   const [petState, setPetState] = useState(getPetState);
   useEffect(() => {
     const handler = () => setPetState(getPetState());
     window.addEventListener("pet-state-changed", handler);
     return () => window.removeEventListener("pet-state-changed", handler);
   }, []);
+
   const [accountLinked, setAccountLinked] = useState(() => isLinkedToGoogle() || isLinkedToApple());
-  // Re-check linked status when Firebase auth state resolves or auth-changed event fires
   useEffect(() => {
     const checkLinked = () => {
       if (isLinkedToGoogle() || isLinkedToApple()) setAccountLinked(true);
     };
-    // Check after short delay for Firebase auth to initialize
     const t1 = setTimeout(checkLinked, 500);
     const t2 = setTimeout(checkLinked, 1500);
     const t3 = setTimeout(checkLinked, 3000);
-    // Listen for auth-changed event (fired after successful Apple/Google sign-in)
     window.addEventListener("auth-changed", checkLinked);
     return () => {
       clearTimeout(t1); clearTimeout(t2); clearTimeout(t3);
@@ -364,8 +371,6 @@ export default function Home() {
   const [linkingGoogle, setLinkingGoogle] = useState(false);
   const [linkingApple, setLinkingApple] = useState(false);
 
-  // Auto-timeout for connecting modal per fix #7 (5s) - toast above nav (bottom-20 = 5rem), queued
-  // Ensure timer cleanup on unmount and on success, and coordinate with milestone via localStorage flag
   useEffect(() => {
     if (linkingGoogle || linkingApple) {
       localStorage.setItem("authLinking", "1");
@@ -386,7 +391,6 @@ export default function Home() {
     }
   }, [linkingGoogle, linkingApple]);
 
-  // Cleanup flag on unmount
   useEffect(() => {
     return () => {
       localStorage.removeItem("authLinking");
@@ -401,11 +405,8 @@ export default function Home() {
         setAccountLinked(true);
         celebrateLogin();
         queuedToast.success(result.type === "linked" ? "Account linked! Your data is now protected." : "Signed in with Google!", { duration: 2500, style: { bottom: "5rem" } });
-      } else {
-        // Don't show error if user cancelled
-        if (result.message && !result.message.toLowerCase().includes("cancel")) {
-          queuedToast.error(result.message || "Failed to link account", { duration: 2500, style: { bottom: "5rem" } });
-        }
+      } else if (result.message && !result.message.toLowerCase().includes("cancel")) {
+        queuedToast.error(result.message || "Failed to link account", { duration: 2500, style: { bottom: "5rem" } });
       }
     } catch {
       queuedToast.error("Something went wrong", { duration: 2500, style: { bottom: "5rem" } });
@@ -421,10 +422,8 @@ export default function Home() {
         setAccountLinked(true);
         celebrateLogin();
         queuedToast.success(result.type === "linked" ? "Account linked! Your data is now protected." : "Signed in with Apple!", { duration: 2500, style: { bottom: "5rem" } });
-      } else {
-        if (result.message && !result.message.toLowerCase().includes("cancel")) {
-          queuedToast.error(result.message || "Failed to link account", { duration: 2500, style: { bottom: "5rem" } });
-        }
+      } else if (result.message && !result.message.toLowerCase().includes("cancel")) {
+        queuedToast.error(result.message || "Failed to link account", { duration: 2500, style: { bottom: "5rem" } });
       }
     } catch {
       queuedToast.error("Something went wrong", { duration: 2500, style: { bottom: "5rem" } });
@@ -437,9 +436,39 @@ export default function Home() {
     localStorage.setItem("syncBannerDismissed", String(Date.now()));
   };
 
+  const scrollToId = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+
+  const handleQuestTap = (questId: string) => {
+    if (questId === "daily-bread") {
+      setLocation(`/bible/${bookSlug(keepReading.book)}/${keepReading.chapter}`);
+    } else if (questId === "quiz-whiz") {
+      setLocation(`/bible/${bookSlug(keepReading.book)}/${keepReading.chapter}?view=quiz`);
+    } else if (questId === "amen-x3") {
+      scrollToId("todays-verse");
+    } else if (questId === "meme-react") {
+      scrollToId("todays-meme");
+    }
+  };
+
+  const quickActions = [
+    {
+      label: "Quiz",
+      emoji: "🧠",
+      onClick: () => setLocation(`/bible/${bookSlug(keepReading.book)}/${keepReading.chapter}?view=quiz`),
+    },
+    {
+      label: "Devotion",
+      emoji: "🕯️",
+      onClick: () => setLocation(`/bible/${bookSlug(keepReading.book)}/${keepReading.chapter}?view=devotion`),
+    },
+    { label: "Friends", emoji: "👥", onClick: () => setLocation("/leaderboard") },
+    { label: "Map", emoji: "🗺️", onClick: () => setLocation("/bible-map") },
+  ];
+
   return (
     <div className="teenz-page space-y-4">
-      {/* Full-screen loading overlay during sign-in */}
       {(linkingApple || linkingGoogle) && (
         <div data-auth-linking="true" className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex flex-col items-center justify-center gap-4">
           <svg className="animate-spin h-10 w-10 tb-gold-text" viewBox="0 0 24 24" fill="none"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
@@ -449,9 +478,123 @@ export default function Home() {
           <p className="text-white/60 text-xs">Please wait, this may take a moment</p>
         </div>
       )}
-      {/* Account Linking Banner - compact, dismissible, hidden when signed in per fix #2 */}
+
+      {/* Greeting — one line, no stat bar */}
+      <div className="flex items-center justify-between pt-1">
+        <h1 className="tb-title text-[28px] leading-tight truncate">
+          {playerName ? `Hey ${playerName}! 👋` : "Hey there! 👋"}
+        </h1>
+        {streak > 0 && (
+          <span className="flex-shrink-0 ml-3 rounded-full border border-orange-300/40 bg-orange-500/15 px-3 py-1 text-sm font-black text-orange-200">
+            🔥 {streak}
+          </span>
+        )}
+      </div>
+
+      <ReminderOptInCard />
+      <EveningBanner onNavigate={setLocation} />
+
+      {/* Keep Reading — the one big door into today's reading */}
+      <button
+        onClick={() => setLocation(`/bible/${bookSlug(keepReading.book)}/${keepReading.chapter}`)}
+        className={`relative w-full overflow-hidden rounded-[24px] border border-amber-300/40 text-left shadow-[0_18px_36px_rgba(0,0,0,0.45),0_0_28px_rgba(255,190,70,0.22)] ${PRESS}`}
+        style={{ background: "linear-gradient(135deg,#2b1d5e 0%,#4c1d95 45%,#92400e 130%)" }}
+        aria-label={`${keepReading.isFirst ? "Start Reading" : "Continue Reading"} ${keepReading.book} ${keepReading.chapter}`}
+      >
+        <div className="absolute -right-6 -top-8 text-[120px] leading-none opacity-25 select-none" aria-hidden>📖</div>
+        <div className="relative p-5">
+          <p className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-200/90">
+            {keepReading.isFirst ? "Start Reading" : "Continue Reading"}
+          </p>
+          <p className="tb-title mt-1 text-4xl">{keepReading.book} {keepReading.chapter}</p>
+          <span className="tb-btn mt-4 inline-flex items-center gap-2 px-5 py-2.5 text-sm">
+            ▶ {keepReading.isFirst ? "Start" : "Keep going"}
+          </span>
+        </div>
+      </button>
+
+      {/* Today's Quests */}
+      <section aria-label="Today's Quests">
+        <h2 className="tb-title text-xl mb-2">🎯 Today's Quests</h2>
+        <div className="grid grid-cols-2 gap-3">
+          {DAILY_QUESTS.map((quest) => {
+            const progress = Math.min(questProgress[quest.id] || 0, quest.goal);
+            const done = progress >= quest.goal;
+            return (
+              <button
+                key={quest.id}
+                onClick={() => handleQuestTap(quest.id)}
+                className={`tb-panel tb-panel-glow relative overflow-hidden p-3.5 text-left ${PRESS} ${done ? "border-emerald-300/50" : ""}`}
+                aria-label={`${quest.title}: ${quest.hint}, ${progress} of ${quest.goal}, reward ${quest.gems} gems${done ? ", done" : ""}`}
+              >
+                <div className="flex items-start justify-between">
+                  <span className="text-3xl leading-none" aria-hidden>{quest.emoji}</span>
+                  {done ? (
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-400 text-sm font-black text-emerald-950">✓</span>
+                  ) : (
+                    <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-black text-amber-200">+{quest.gems} 💎</span>
+                  )}
+                </div>
+                <p className="mt-2 text-[15px] font-black leading-tight text-white">{quest.title}</p>
+                <p className="text-xs font-bold text-white/50">{quest.hint}</p>
+                <div className="mt-2.5 flex gap-1" aria-hidden>
+                  {Array.from({ length: quest.goal }).map((_, i) => (
+                    <span
+                      key={i}
+                      className={`h-1.5 flex-1 rounded-full ${i < progress ? "bg-emerald-400" : "bg-white/15"}`}
+                    />
+                  ))}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Today's Verse + Amen moments */}
+      <section id="todays-verse" aria-label="Today's Verse" className="tb-panel tb-panel-glow overflow-hidden">
+        <button
+          onClick={() => setLocation(`/bible/${bookSlug(verse.book)}/${verse.chapter}`)}
+          className={`relative block w-full p-5 text-left ${PRESS}`}
+          style={{ background: "linear-gradient(150deg,rgba(76,29,149,0.55),rgba(20,26,51,0.2) 60%,rgba(146,64,14,0.35))" }}
+          aria-label={`Today's verse, ${verse.ref}. Tap to read the chapter.`}
+        >
+          <div className="absolute right-4 top-4 text-5xl opacity-90" aria-hidden>{verse.emoji}</div>
+          <p className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-200/90">✨ Today's Verse</p>
+          <p className="mt-2 pr-14 text-[19px] font-extrabold leading-snug text-white">{verse.text}</p>
+          <p className="tb-gold-text mt-3 text-sm font-black">{verse.ref} ›</p>
+        </button>
+        <div className="flex flex-wrap items-center gap-2 px-4 pb-4 pt-1">
+          {AMEN_TARGETS.map((target) => {
+            const done = amenDone.includes(target.id);
+            return (
+              <button
+                key={target.id}
+                onClick={() => { toggleAmenToday(target.id, today); bump(); }}
+                aria-pressed={done}
+                className={`rounded-full border px-3 py-2 text-[13px] font-extrabold ${PRESS} ${
+                  done
+                    ? "border-emerald-300/60 bg-emerald-400/20 text-emerald-100"
+                    : "border-white/20 bg-white/5 text-white/85"
+                }`}
+              >
+                {target.emoji} {target.label}{done ? " ✓" : ""}
+              </button>
+            );
+          })}
+          <button
+            onClick={handleShareVerse}
+            disabled={sharingVerse}
+            className={`tb-btn ml-auto px-4 py-2 text-[13px] disabled:opacity-50 ${PRESS}`}
+          >
+            {sharingVerse ? "Making card..." : "📤 Share"}
+          </button>
+        </div>
+      </section>
+
+      {/* Account backup — below the daily loop, dismissible, hidden when linked */}
       {!accountLinked && !bannerDismissed && (
-        <div className="relative overflow-hidden rounded-[20px] border border-amber-300/25 bg-gradient-to-br from-amber-300/18 via-white/7 to-orange-500/10 p-3.5 shadow-[0_12px_30px_rgba(0,0,0,0.15)] backdrop-blur-xl mb-3">
+        <div className="relative overflow-hidden rounded-[20px] border border-amber-300/25 bg-gradient-to-br from-amber-300/18 via-white/7 to-orange-500/10 p-3.5 shadow-[0_12px_30px_rgba(0,0,0,0.15)] backdrop-blur-xl">
           <button onClick={handleDismissBanner} aria-label="Dismiss" className="absolute top-2 right-2 w-7 h-7 flex items-center justify-center rounded-full bg-black/20 text-white/70 hover:text-white hover:bg-black/30 text-sm leading-none transition-colors">✕</button>
           <div className="flex items-start gap-3">
             <div className="text-2xl mt-0.5">⚠️</div>
@@ -462,28 +605,18 @@ export default function Home() {
                 <button
                   onClick={handleBannerLinkGoogle}
                   disabled={linkingGoogle || linkingApple}
-                  className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-white text-gray-800 text-xs font-semibold hover:bg-gray-100 transition-all active:scale-95 disabled:opacity-50"
+                  className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-white text-gray-800 text-xs font-semibold hover:bg-gray-100 disabled:opacity-50 ${PRESS}`}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/></svg>
-                  {linkingGoogle ? (
-                    <>
-                      <svg className="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24" fill="none"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-                      Signing in...
-                    </>
-                  ) : "Google"}
+                  {linkingGoogle ? "Signing in..." : "Google"}
                 </button>
                 <button
                   onClick={handleBannerLinkApple}
                   disabled={linkingGoogle || linkingApple}
-                  className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-black text-white text-xs font-semibold border border-gray-600/50 hover:bg-gray-900 transition-all active:scale-95 disabled:opacity-50"
+                  className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-black text-white text-xs font-semibold border border-gray-600/50 hover:bg-gray-900 disabled:opacity-50 ${PRESS}`}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="white"><path d="M17.05 20.28c-.98.95-2.05.88-3.08.4-1.09-.5-2.08-.48-3.24 0-1.44.62-2.2.44-3.06-.4C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"/></svg>
-                  {linkingApple ? (
-                    <>
-                      <svg className="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24" fill="none"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-                      Signing in...
-                    </>
-                  ) : "Apple"}
+                  {linkingApple ? "Signing in..." : "Apple"}
                 </button>
               </div>
             </div>
@@ -491,103 +624,14 @@ export default function Home() {
         </div>
       )}
 
-      {/* Live top stats (streak / XP / gems) – real data, not a mockup image */}
-      <LiveStatsRow />
-
-      <div className="pt-6 text-center">
-        <h1 className="tb-title mt-5 text-5xl">{playerName || "Adventurer"}</h1>
-        <p className="mt-2 text-base font-extrabold text-white/45 drop-shadow">Continue your journey</p>
-      </div>
-
-      {/* Evening reading reminders: native opt-in card / web evening banner */}
-      <ReminderOptInCard />
-      <EveningBanner onNavigate={setLocation} />
-
-      {/* Pet and quick actions */}
-      <div className="grid grid-cols-[0.92fr_2fr] items-end gap-3 pt-2">
-        <button onClick={() => setLocation("/profile")} className="active:scale-95 transition-transform w-full">
-          {/* Dynamic pet card — shows the equipped pet (was hardcoded Luna mockup) */}
-          <div className="w-full rounded-2xl border-2 border-amber-400/70 bg-gradient-to-b from-[#2a1f0d] to-[#14100a] p-2 flex flex-col items-center drop-shadow-[0_10px_12px_rgba(0,0,0,0.6)] drop-shadow-[0_0_16px_rgba(255,190,70,0.45)]">
-            {equippedPet && getPetCardArt(equippedPet.id.replace("pet_", "")) ? (
-              <img src={getPetCardArt(equippedPet.id.replace("pet_", ""))!} alt={equippedPet.name} className="w-full aspect-square object-contain" />
-            ) : (
-              <span className="text-4xl py-4">{equippedPet?.petEmoji || "🐾"}</span>
-            )}
-            <p className="text-white text-sm font-extrabold leading-tight mt-1 truncate max-w-full">{equippedPet?.name || "Pet"}</p>
-            <p className={`text-xs font-bold capitalize ${petState.mood === "happy" ? "text-emerald-300" : petState.mood === "hungry" ? "text-amber-300" : "text-sky-300"}`}>
-              {petState.mood} {getPetMoodEmoji(petState.mood)}
-            </p>
-          </div>
-        </button>
-        <div className="relative pb-4">
-          <img src="/art-assets/mockup/home-action-cluster.webp" alt="Quiz, Devotion, Friends" className="w-full drop-shadow-[0_10px_12px_rgba(0,0,0,0.55)] drop-shadow-[0_0_16px_rgba(255,190,70,0.45)]" />
-          <div className="absolute inset-0 grid grid-cols-3">
-            <button aria-label="Quiz" onClick={() => {
-              try {
-                const lastBook = localStorage.getItem("lastReadBook");
-                const lastChapter = localStorage.getItem("lastReadChapter");
-                if (lastBook && lastChapter) {
-                  const slug = lastBook.toLowerCase().replace(/\s+/g, "-");
-                  setLocation(`/bible/${slug}/${lastChapter}?view=quiz`);
-                } else {
-                  setLocation("/quiz-stats");
-                }
-              } catch { setLocation("/quiz-stats"); }
-            }} />
-            <button aria-label="Devotion" onClick={() => {
-              try {
-                const lastBook = localStorage.getItem("lastReadBook");
-                const lastChapter = localStorage.getItem("lastReadChapter");
-                if (lastBook && lastChapter) {
-                  const slug = lastBook.toLowerCase().replace(/\s+/g, "-");
-                  setLocation(`/bible/${slug}/${lastChapter}?view=devotion`);
-                } else {
-                  setLocation("/bible?devotion=1");
-                }
-              } catch { setLocation("/bible"); }
-            }} />
-            <button aria-label="Friends" onClick={() => setLocation("/leaderboard")} />
-          </div>
-        </div>
-      </div>
-
-      {/* Bible AI - Prominent Card (hidden until Blaze upgrade: /api/bible-ai 404s, function never deployed) */}
-      {/*
-      <button
-        onClick={() => setLocation("/bible-ai")}
-        className="w-full tb-panel tb-panel-glow p-4 flex items-center gap-4 transition-all active:scale-[0.98] cursor-pointer group overflow-hidden"
-      >
-        <div className="tb-gold-panel flex h-14 w-14 items-center justify-center rounded-full text-2xl flex-shrink-0">✨</div>
-        <div className="flex-1 text-left min-w-0">
-          <h3 className="tb-title text-lg leading-tight">Bible AI</h3>
-          <p className="text-white/55 text-xs font-bold mt-0.5 line-clamp-2 leading-relaxed">Ask anything about the Bible</p>
-        </div>
-        <div className="tb-gold-text text-2xl flex-shrink-0 pr-3">›</div>
-      </button>
-      */}
-
-      {/* XP Bar */}
-      <div className="tb-panel tb-panel-glow p-4 flex items-center gap-4 overflow-hidden">
-        <div className="tb-gold-panel flex h-12 w-12 items-center justify-center rounded-full flex-shrink-0">
-          <span className="text-xs font-black text-white drop-shadow">XP</span>
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center justify-between mb-1">
-            <span className="tb-title text-base">{totalXP.toLocaleString()}</span>
-            <span className="text-white/55 text-xs font-bold">/ {level.next.toLocaleString()} XP</span>
-          </div>
-          <div className="tb-progress">
-            <div className="tb-progress-fill transition-all duration-500" style={{ width: `${xpProgress}%` }} />
-          </div>
-        </div>
-        <div className="text-2xl flex-shrink-0">🏆</div>
-      </div>
-
       {/* Bible Meme of the Day — hidden entirely if the image fails to load */}
       {!memeError && (
-      <div className="tb-panel tb-panel-glow p-4 overflow-hidden">
+      <section id="todays-meme" aria-label="Bible Meme of the Day" className="tb-panel tb-panel-glow p-4 overflow-hidden">
         <div className="flex items-center justify-between mb-2">
-          <span className="text-white font-bold text-sm leading-relaxed">😂 BIBLE MEME OF THE DAY</span>
+          <span className="text-white font-bold text-sm">😂 BIBLE MEME OF THE DAY</span>
+          <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-black text-amber-200">
+            Collected {collectedCount}/{memeUrls.length}
+          </span>
         </div>
         <div className="rounded-xl overflow-hidden border border-[#8a530f]/30 relative cursor-pointer" onClick={() => setMemeFullscreen(true)}>
           {!memeLoaded && <div className="w-full h-64 bg-black/40 animate-pulse rounded-xl" />}
@@ -603,16 +647,16 @@ export default function Home() {
         </div>
         <div className="flex justify-center gap-3 mt-3">
           {["😂", "🔥", "💀", "🙏"].map(emoji => (
-            <button key={emoji} onClick={() => handleReaction(emoji)} className={`flex items-center gap-1 px-3 py-1.5 rounded-full border text-sm active:scale-95 transition-all ${userReaction === emoji ? 'tb-btn border-[#fff0a7] scale-110' : 'tb-soft-button'}`}>
+            <button key={emoji} onClick={() => handleReaction(emoji)} aria-pressed={userReaction === emoji} className={`flex items-center gap-1 px-3 py-1.5 rounded-full border text-sm ${PRESS} ${userReaction === emoji ? 'tb-btn border-[#fff0a7] scale-110' : 'tb-soft-button'}`}>
               <span>{emoji}</span>
               {(reactions[emoji] || 0) > 0 && <span className="text-xs text-white/70">{reactions[emoji]}</span>}
             </button>
           ))}
         </div>
-      </div>
+      </section>
       )}
 
-      {/* Meme Fullscreen Viewer - compact control bar near image */}
+      {/* Meme Fullscreen Viewer */}
       {memeFullscreen && (
         <div className="fixed inset-0 z-[9999] bg-black/95 flex flex-col items-center justify-center" data-meme-fullscreen="true" onClick={() => setMemeFullscreen(false)}>
           <div className="flex-1 flex items-center justify-center w-full px-4 pt-4 pb-2 relative" onClick={(e) => e.stopPropagation()}>
@@ -700,21 +744,37 @@ export default function Home() {
         </div>
       )}
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 gap-3">
-        <div className="tb-panel tb-panel-glow p-4 text-center overflow-hidden"><span className="text-2xl">📖</span><div className="text-xl font-bold text-white mt-1 leading-tight">{chaptersRead}</div><div className="text-[10px] text-white/45 leading-relaxed">Chapters Read</div></div>
-        <div className="tb-panel tb-panel-glow p-4 text-center overflow-hidden"><span className="text-2xl">💎</span><div className="text-xl font-bold text-white mt-1 leading-tight">{gems}</div><div className="text-[10px] text-white/45 leading-relaxed">Gems</div></div>
-      </div>
-
-      {/* Quick Actions */}
-      <div className="grid grid-cols-2 gap-3 pb-24">
-        <button onClick={() => setLocation("/bible")} className="tb-btn p-4 text-center transition-all active:scale-95 overflow-hidden">
-          <span className="text-2xl">📖</span><div className="text-sm font-extrabold text-white mt-1 leading-relaxed line-clamp-2">Start Reading</div>
-        </button>
-        <button onClick={() => setLocation("/bible-map")} className="tb-soft-button p-4 text-center transition-all active:scale-95 overflow-hidden">
-          <span className="text-2xl">🗺️</span><div className="text-sm font-semibold text-[#ffd957] mt-1 leading-relaxed line-clamp-2">Bible Map</div>
-        </button>
-      </div>
+      {/* Pet companion + quick actions (real buttons, no mockup image) */}
+      <section aria-label="Pet and quick actions" className="pb-24">
+        <div className="grid grid-cols-[0.92fr_2fr] items-stretch gap-3">
+          <button onClick={() => setLocation("/profile")} className={`w-full ${PRESS}`} aria-label="Your pet">
+            <div className="flex h-full w-full flex-col items-center justify-center rounded-2xl border-2 border-amber-400/70 bg-gradient-to-b from-[#2a1f0d] to-[#14100a] p-2 drop-shadow-[0_10px_12px_rgba(0,0,0,0.6)]">
+              {equippedPet && getPetCardArt(equippedPet.id.replace("pet_", "")) ? (
+                <img src={getPetCardArt(equippedPet.id.replace("pet_", ""))!} alt={equippedPet.name} className="w-full aspect-square object-contain" />
+              ) : (
+                <span className="text-4xl py-4">{equippedPet?.petEmoji || "🐾"}</span>
+              )}
+              <p className="text-white text-sm font-extrabold leading-tight mt-1 truncate max-w-full">{equippedPet?.name || "Pet"}</p>
+              <p className={`text-xs font-bold capitalize ${petState.mood === "happy" ? "text-emerald-300" : petState.mood === "hungry" ? "text-amber-300" : "text-sky-300"}`}>
+                {petState.mood} {getPetMoodEmoji(petState.mood)}
+              </p>
+            </div>
+          </button>
+          <div className="grid grid-cols-2 gap-3">
+            {quickActions.map((action) => (
+              <button
+                key={action.label}
+                onClick={action.onClick}
+                className={`tb-panel tb-panel-glow flex flex-col items-center justify-center gap-1 p-3 ${PRESS}`}
+                aria-label={action.label}
+              >
+                <span className="text-3xl leading-none" aria-hidden>{action.emoji}</span>
+                <span className="text-sm font-extrabold text-white">{action.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { feedPet, getEquipped, getPetState, PETS } from "@/data/storeItems";
 import { safeParseJSON } from "@/lib/safeStorage";
 import { recordChapterReadToday, reconcileReminders, getReadingStreak } from "@/lib/readingReminders";
 import { awardGems, claimBookCompleteBonus, claimStreakMilestones, reconcileStreakShield, type GemSource } from "@/lib/economy";
+import { recordChapterCompleted } from "@/lib/homeState";
 
 // Dispatch sync event after data changes
 function dispatchSyncEvent() {
@@ -226,18 +227,20 @@ export function GameProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const markChapterRead = useCallback((book: string, chapterNum: number, totalChaptersInBook?: number) => {
+    // Home (Slice 2): every finish counts — Keep Reading target and the
+    // Daily Bread quest read these records. Re-reading a chapter is real
+    // reading, so the date is recorded even when XP/gems (first-read
+    // only, below) are not paid again.
+    recordChapterCompleted(book, chapterNum);
+    reconcileStreakShield();
+    recordChapterReadToday();
+    reconcileReminders().catch(() => {});
     const read = getChaptersRead(book);
     if (!read.includes(chapterNum)) {
       read.push(chapterNum);
       localStorage.setItem(`chaptersRead_${book}`, JSON.stringify(read));
       dispatchSyncEvent();
 
-      // Streak shield: cover a single missed yesterday before recording
-      // today, so the streak (and milestone check below) sees it as alive.
-      reconcileStreakShield();
-      // Evening reminder bookkeeping: mark today as read, cancel tonight's reminders
-      recordChapterReadToday();
-      reconcileReminders().catch(() => {});
 
       // Add XP and Gems for reading (gems inside the daily cap)
       addXP(10);

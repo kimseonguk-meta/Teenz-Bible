@@ -22,6 +22,7 @@ import { safeParseJSON } from "./safeStorage";
 import { getReadingStreak } from "./readingReminders";
 import { toLocalDateKey } from "./utils";
 import { getEconomy, saveEconomy, mergeEconomy, type EconomyState } from "./economy";
+import { getHomeState, saveHomeState, mergeHomeState, type HomeState } from "./homeState";
 
 // ─── Types ──────────────────────────────────────────────────────
 interface UserDataSnapshot {
@@ -80,6 +81,9 @@ interface UserDataSnapshot {
   // Reading-streak dates (previously local-only, so the streak did not
   // survive a device switch). Union-merged.
   chapterReadDates?: string[];
+  // Home state (Slice 2): last finished chapter, meme collection, Amen
+  // days. Optional so old snapshots still parse. Union-merged.
+  homeState?: HomeState;
   // Metadata
   lastSyncedAt: number;
   version: number;
@@ -230,6 +234,7 @@ function collectLocalData(): UserDataSnapshot {
   const dailyStreak = safeParseJSON<{ currentStreak: number; lastClaimDate: string; totalDaysClaimed: number; longestStreak: number; awardedMilestones?: number[] }>("teensBibleDailyStreak", { currentStreak: 0, lastClaimDate: "", totalDaysClaimed: 0, longestStreak: 0 });
   const economy = getEconomy();
   const chapterReadDates = safeParseJSON<string[]>("chapterReadDates", []);
+  const homeState = getHomeState();
 
   return {
     profile,
@@ -244,6 +249,7 @@ function collectLocalData(): UserDataSnapshot {
     dailyStreak,
     economy,
     chapterReadDates,
+    homeState,
     // The upload timestamp must be >= the last local mutation this snapshot
     // includes; otherwise a later download would (correctly, by the recency
     // rule) treat this snapshot as stale and refuse it.
@@ -360,6 +366,10 @@ function applyDataToLocal(data: UserDataSnapshot) {
     const local = safeParseJSON<string[]>("chapterReadDates", []);
     const merged = Array.from(new Set([...local, ...data.chapterReadDates])).sort();
     localStorage.setItem("chapterReadDates", JSON.stringify(merged));
+  }
+  // Home state: monotonic union merge.
+  if (data.homeState) {
+    saveHomeState(mergeHomeState(getHomeState(), data.homeState), false);
   }
 }
 
@@ -657,6 +667,14 @@ export async function syncFromFirebase(): Promise<boolean> {
             anyMerged = true;
           }
         }
+        if (remoteData.homeState) {
+          const before = JSON.stringify(getHomeState());
+          const mergedHome = mergeHomeState(getHomeState(), remoteData.homeState);
+          if (JSON.stringify(mergedHome) !== before) {
+            saveHomeState(mergedHome, false);
+            anyMerged = true;
+          }
+        }
       } catch {}
 
       if (anyMerged) {
@@ -766,6 +784,12 @@ async function smartSyncToFirebase(): Promise<boolean> {
           console.log(`[Sync] Preserved remote inventory item: ${item}`);
         }
       }
+    }
+
+    // Preserve remote home-state collections (union) before uploading.
+    if (remoteData?.homeState) {
+      localData.homeState = mergeHomeState(localData.homeState || getHomeState(), remoteData.homeState);
+      saveHomeState(localData.homeState, false);
     }
 
     // Now upload the merged data
