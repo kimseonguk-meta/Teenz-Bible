@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { createGroup, joinGroup, leaveGroup, renameGroup, removeMember, getLocalGroups, fetchGroupMeta, fetchGroupMembers, isGroupAdmin, fetchAllAvailableGroups, type GroupMeta, type GroupMembership } from "@/lib/groups";
 import type { LeaderboardMember } from "@/lib/firebase";
 import { getMyHero, unlockedHeroes } from "@/lib/heroState";
+import { getHomeState } from "@/lib/homeState";
 
 function getPlayerName() {
   return localStorage.getItem("playerName") || "Player";
@@ -76,12 +77,12 @@ function getFontSize(): number {
 }
 
 const badges = [
-  { name: "First Step", desc: "Started reading", icon: "📖", condition: (ch: number) => ch >= 1 },
-  { name: "10 Chapters", desc: "Read 10 chapters", icon: "🏅", condition: (ch: number) => ch >= 10 },
-  { name: "50 Chapters", desc: "Read 50 chapters", icon: "🏆", condition: (ch: number) => ch >= 50 },
-  { name: "100 Chapters", desc: "Read 100 chapters", icon: "💯", condition: (ch: number) => ch >= 100 },
-  { name: "Scholar", desc: "Reach Level 6", icon: "👑", condition: (_ch: number, xp: number) => xp >= 2000 },
-  { name: "Collector", desc: "Own 5+ items", icon: "💎", condition: () => getInventory().ownedItems.length >= 5 },
+  { name: "First Step", desc: "Read 1 chapter", icon: "📖", condition: (ch: number) => ch >= 1, progress: (ch: number) => `${Math.min(ch, 1)}/1` },
+  { name: "10 Chapters", desc: "Read 10 chapters", icon: "🏅", condition: (ch: number) => ch >= 10, progress: (ch: number) => `${Math.min(ch, 10)}/10` },
+  { name: "50 Chapters", desc: "Read 50 chapters", icon: "🏆", condition: (ch: number) => ch >= 50, progress: (ch: number) => `${Math.min(ch, 50)}/50` },
+  { name: "100 Chapters", desc: "Read 100 chapters", icon: "💯", condition: (ch: number) => ch >= 100, progress: (ch: number) => `${Math.min(ch, 100)}/100` },
+  { name: "Scholar", desc: "Reach Level 6", icon: "👑", condition: (_ch: number, xp: number) => xp >= 2000, progress: (_ch: number, xp: number) => `${Math.min(xp, 2000).toLocaleString()}/2,000 XP` },
+  { name: "Collector", desc: "Own 5+ items", icon: "💎", condition: () => getInventory().ownedItems.length >= 5, progress: () => `${Math.min(getInventory().ownedItems.length, 5)}/5 items` },
 ];
 
 function SkeletonCard({ className = "" }: { className?: string }) {
@@ -681,7 +682,7 @@ export default function Profile() {
             <div className="text-5xl mb-3">📸</div>
             <h3 className="text-white font-bold text-lg mb-1">Add a Profile Photo!</h3>
             <p className="text-gray-400 text-sm mb-4 leading-relaxed">
-              Show your friends who you are on the leaderboard~ ✨
+              Show your friends who you are~ ✨
             </p>
             <button
               onClick={() => {
@@ -950,7 +951,7 @@ export default function Profile() {
                 <span className="text-gray-500 text-xs">{Math.round(cropScale * 100)}%</span>
               </div>
               <p className="text-white font-bold text-sm mb-0.5">{playerName}</p>
-              <p className="text-gray-500 text-[10px] mb-4">This is how you'll appear on the leaderboard</p>
+              <p className="text-gray-500 text-[10px] mb-4">This is how you'll appear to your friends</p>
               <div className="flex gap-2">
                 <button
                   onClick={() => { setRawPhoto(null); setCropScale(1); setCropOffset({ x: 0, y: 0 }); }}
@@ -1088,16 +1089,51 @@ export default function Profile() {
           {badges.map((badge) => {
             const earned = badge.condition(chaptersRead, totalXP);
             return (
-              <div key={badge.name} className="flex flex-col items-center">
-                <div className={`tb-medallion${earned ? '' : '-dim'} w-14 h-14 text-2xl`}>
+              <div key={badge.name} className="flex flex-col items-center" data-badge={badge.name} data-earned={earned ? "1" : "0"}>
+                <div className={`relative tb-medallion${earned ? '' : '-dim'} w-14 h-14 text-2xl ${earned ? '' : 'grayscale opacity-40'}`}>
                   {badge.icon}
+                  {!earned && (
+                    <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-gray-700 text-[10px] ring-1 ring-white/25" aria-hidden>🔒</span>
+                  )}
+                  {earned && (
+                    <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 text-[10px] font-black text-black" aria-hidden>✓</span>
+                  )}
                 </div>
-                <p className="text-white text-[10px] font-medium mt-1 text-center">{badge.name}</p>
+                <p className={`text-[10px] font-medium mt-1 text-center ${earned ? 'text-white' : 'text-gray-500'}`}>{badge.name}</p>
                 <p className="text-gray-500 text-[8px] text-center">{badge.desc}</p>
+                <p className={`text-[9px] font-bold text-center ${earned ? 'text-amber-300' : 'text-gray-400'}`}>
+                  {earned ? 'Earned ✓' : badge.progress(chaptersRead, totalXP)}
+                </p>
               </div>
             );
           })}
         </div>
+        <button
+          onClick={() => setLocation("/trophies")}
+          className="mt-3 w-full tb-panel tb-panel-glow p-3 flex items-center gap-3 text-left transition-transform duration-100 ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+        >
+          <span className="text-2xl" aria-hidden>🏆</span>
+          <span className="flex-1">
+            <span className="block text-white text-sm font-bold">Book badges & records</span>
+            <span className="block text-gray-500 text-[10px]">66 book badges, streak, quiz and game stars in Trophies</span>
+          </span>
+          <span className="text-gray-500" aria-hidden>›</span>
+        </button>
+        {(() => {
+          const memes = getHomeState().collectedMemes.length;
+          return (
+            <div className="mt-3 tb-panel tb-panel-glow p-3 flex items-center gap-3">
+              <span className="text-2xl" aria-hidden>😂</span>
+              <span className="flex-1">
+                <span className="block text-white text-sm font-bold">Meme collection</span>
+                <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-white/10">
+                  <span className="block h-full rounded-full bg-gradient-to-r from-amber-500 to-yellow-300" style={{ width: `${(memes / 88) * 100}%` }} />
+                </span>
+              </span>
+              <span className="text-sm font-black text-amber-200">{memes}/88</span>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Reading Progress */}
@@ -1144,7 +1180,13 @@ export default function Profile() {
                 <span className="text-2xl">{equippedPet?.petEmoji || "—"}</span>
               )}
             </div>
-            <p className="text-white text-xs mt-1">{equippedPet?.name || "None"}</p>
+            {equippedPet ? (
+              <p className="text-white text-xs mt-1">{equippedPet.name}</p>
+            ) : (
+              <button onClick={() => setLocation("/store")} className="mt-1 text-xs font-bold text-amber-300 underline underline-offset-2">
+                Get a pet →
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -1164,9 +1206,9 @@ export default function Profile() {
           >
             <div className="w-10 h-10 rounded-lg bg-teal-500/20 flex items-center justify-center text-xl">👥</div>
             <div className="flex-1">
-              <p className="text-white text-sm font-medium">Manage Groups</p>
+              <p className="text-white text-sm font-medium">Read with Friends</p>
               <p className="text-gray-500 text-[10px]">
-                {myGroups.length > 0 ? `${myGroups.length} group${myGroups.length > 1 ? "s" : ""} joined` : "Create or join a group"}
+                {myGroups.length > 0 ? `${myGroups.length} group${myGroups.length > 1 ? "s" : ""} joined · tap to manage` : "Create or join a group and read together"}
               </p>
             </div>
             <span className="text-gray-600">▶</span>
@@ -1175,7 +1217,7 @@ export default function Profile() {
           {/* Invite Friends */}
           <div
             onClick={async () => {
-              const shareText = "Join me on Teenz Bible! Read the Bible together and compete on the leaderboard 🏆";
+              const shareText = "Join me on Teenz Bible! Let's read the Bible together 🏆";
               const shareUrl = getPlatform() === 'ios' ? "https://apps.apple.com/sg/app/teenz-bible/id6769426651" : "https://teens-bible-94271.web.app";
               try {
                 if (isNativePlatform()) {
@@ -1627,7 +1669,7 @@ export default function Profile() {
                   <div className="text-center py-4">
                     <p className="text-4xl mb-2">👥</p>
                     <p className="text-gray-400 text-sm">You haven't joined any groups yet.</p>
-                    <p className="text-gray-500 text-xs mt-1">Create or join a group to compete with friends!</p>
+                    <p className="text-gray-500 text-xs mt-1">Create or join a group and read together!</p>
                   </div>
                 )}
 

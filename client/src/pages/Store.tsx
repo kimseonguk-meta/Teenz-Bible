@@ -26,7 +26,7 @@ import { buyStreakShield, getShieldState, DAILY_GEM_CAP } from "@/lib/economy";
 // Pet stats/abilities data for detail popup
 const PET_STATS: Record<string, { personality: string; ability: string; lore: string; stats: { faith: number; wisdom: number; joy: number; courage: number } }> = {
   cat: { personality: "Aloof but secretly affectionate", ability: "Quiet Comfort — sits beside you when you're feeling down", lore: "A British Shorthair with royal blood. Acts like she doesn't care, but she's always nearby when you open your Bible.", stats: { faith: 7, wisdom: 8, joy: 6, courage: 5 } },
-  puppy: { personality: "Bright, bouncy icon of hope", ability: "Cheer Bark — +10% bonus XP when you finish your daily reading", lore: "A golden retriever puppy. The second you open your Bible, she comes sprinting over, tail wagging like crazy.", stats: { faith: 8, wisdom: 5, joy: 9, courage: 7 } },
+  puppy: { personality: "Bright, bouncy icon of hope", ability: "Cheer Bark — celebrates out loud every time you finish a chapter", lore: "A golden retriever puppy. The second you open your Bible, she comes sprinting over, tail wagging like crazy.", stats: { faith: 8, wisdom: 5, joy: 9, courage: 7 } },
   lamb: { personality: "Cozy, warm-hearted healer", ability: "Wool of Peace — calms your heart when you're stressed", lore: "A baby lamb in a lavender beret. Gentle and meek, just like the sheep of Jesus.", stats: { faith: 9, wisdom: 7, joy: 8, courage: 5 } },
   lion: { personality: "Brave and righteous little leader", ability: "Lion's Roar — gives you courage to tackle tough passages", lore: "A baby lion like the Lion of Judah. His tiny crown and red cape are his trademark.", stats: { faith: 8, wisdom: 6, joy: 6, courage: 10 } },
   owl: { personality: "Wise, calm scholar", ability: "Eyes of Wisdom — keeps a calm, watchful eye over your reading", lore: "An owl who inherited Solomon's wisdom. He watches the world through his gold-rimmed glasses.", stats: { faith: 7, wisdom: 10, joy: 5, courage: 6 } },
@@ -34,11 +34,11 @@ const PET_STATS: Record<string, { personality: string; ability: string; lore: st
   eagle: { personality: "Free-spirited, fearless adventurer", ability: "Eagle's Wings — the perseverance to finish even long chapters", lore: "The eagle of Isaiah 40:31. Wearing flight goggles, dreaming of soaring high above the clouds.", stats: { faith: 7, wisdom: 6, joy: 6, courage: 10 } },
   fox: { personality: "Clever, playful little trickster", ability: "Star Magic — a playful spark of curiosity for every chapter", lore: "A fox in a wizard hat. With his star wand he digs up hidden treasures in the Bible.", stats: { faith: 6, wisdom: 9, joy: 8, courage: 6 } },
   bear: { personality: "Sturdy, warm-hearted protector", ability: "Bear Hug — sends you a warm encouraging message when you're down", lore: "A baby bear in a checkered vest. Always carrying his honey pot, delivering sweet words.", stats: { faith: 8, wisdom: 6, joy: 7, courage: 9 } },
-  bunny: { personality: "Shy but sweet flower girl", ability: "Flower Blessing — higher chance of bonus gems on reading streaks", lore: "A bunny wearing a daisy crown. She hides at first, but once she trusts you, she's the sweetest friend ever.", stats: { faith: 7, wisdom: 7, joy: 9, courage: 4 } },
+  bunny: { personality: "Shy but sweet flower girl", ability: "Flower Blessing — a tiny daisy for every day you show up", lore: "A bunny wearing a daisy crown. She hides at first, but once she trusts you, she's the sweetest friend ever.", stats: { faith: 7, wisdom: 7, joy: 9, courage: 4 } },
   whale: { personality: "Laid-back, funny captain", ability: "Wisdom of the Deep — explains the deep meanings of the Bible simply", lore: "A descendant of the great fish that swallowed Jonah. Sailing the seas in his captain's hat, living for adventure.", stats: { faith: 8, wisdom: 9, joy: 7, courage: 7 } },
-  butterfly: { personality: "Mystical, graceful icon of transformation", ability: "Wings of Change — special bonus when you start a new book", lore: "A butterfly with galaxy wings. Like the change from caterpillar to butterfly, she symbolizes a life transformed by the Word.", stats: { faith: 8, wisdom: 7, joy: 8, courage: 6 } },
-  dragon: { personality: "Cool and rebellious, but warm inside", ability: "Flame of Passion — extra rewards for keeping your reading streak", lore: "A baby dragon in a leather jacket. Acts tough, but tears up whenever a Bible story moves him.", stats: { faith: 6, wisdom: 7, joy: 6, courage: 10 } },
-  unicorn: { personality: "Magical, dreamy wonder", ability: "Rainbow Blessing — +5% gems from all activities", lore: "A unicorn with a rainbow mane and flower crown. Beautiful and mysterious, like God's promises.", stats: { faith: 9, wisdom: 8, joy: 9, courage: 7 } },
+  butterfly: { personality: "Mystical, graceful icon of transformation", ability: "Wings of Change — flutters along whenever you start a new book", lore: "A butterfly with galaxy wings. Like the change from caterpillar to butterfly, she symbolizes a life transformed by the Word.", stats: { faith: 8, wisdom: 7, joy: 8, courage: 6 } },
+  dragon: { personality: "Cool and rebellious, but warm inside", ability: "Flame of Passion — breathes tiny fire hearts for your streak", lore: "A baby dragon in a leather jacket. Acts tough, but tears up whenever a Bible story moves him.", stats: { faith: 6, wisdom: 7, joy: 6, courage: 10 } },
+  unicorn: { personality: "Magical, dreamy wonder", ability: "Rainbow Blessing — leaves a little rainbow wherever you read", lore: "A unicorn with a rainbow mane and flower crown. Beautiful and mysterious, like God's promises.", stats: { faith: 9, wisdom: 8, joy: 9, courage: 7 } },
 };
 
 const tabs: { id: string; icon: FantasyIconName; label: string }[] = [
@@ -214,14 +214,14 @@ export default function Store() {
           {!owned && item.price > 0 ? (
             <button
               onClick={() => handlePurchase(item)}
-              className="w-full py-1.5 rounded-lg tb-btn-flat text-white text-[11px] font-bold hover:opacity-90 transition-opacity"
+              className="w-full py-1.5 rounded-lg tb-btn-flat text-white text-[11px] font-bold transition-transform duration-100 ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
             >
               {item.price} 💎
             </button>
           ) : owned && !active ? (
             <button
               onClick={() => handleEquip(item)}
-              className="w-full py-1.5 rounded-lg bg-gradient-to-r tb-btn text-white text-[11px] font-bold hover:opacity-90 transition-opacity"
+              className="w-full py-1.5 rounded-lg bg-gradient-to-r tb-btn text-white text-[11px] font-bold transition-transform duration-100 ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
             >
               Equip
             </button>
@@ -330,14 +330,14 @@ export default function Store() {
                   {!isOwned(item.id) && item.price > 0 ? (
                     <button
                       onClick={() => handlePurchase(item)}
-                      className="w-full py-1.5 rounded-lg tb-btn-flat text-white text-[11px] font-bold"
+                      className="w-full py-1.5 rounded-lg tb-btn-flat text-white text-[11px] font-bold transition-transform duration-100 ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                     >
                       {item.price} 💎
                     </button>
                   ) : isOwned(item.id) && !isEquipped(item.id, "readerBg") ? (
                     <button
                       onClick={() => handleEquip(item)}
-                      className="w-full py-1.5 rounded-lg bg-gradient-to-r tb-btn text-white text-[11px] font-bold"
+                      className="w-full py-1.5 rounded-lg bg-gradient-to-r tb-btn text-white text-[11px] font-bold transition-transform duration-100 ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                     >
                       Equip
                     </button>
@@ -357,7 +357,7 @@ export default function Store() {
       {activeTab === "frames" && (
         <div className="min-w-0 w-full overflow-hidden">
           <h2 className="text-lg font-bold tb-gold-text font-display mb-3">🖼️ Profile Frames</h2>
-          <p className="text-gray-400 text-xs mb-3">Stand out on the leaderboard!</p>
+          <p className="text-gray-400 text-xs mb-3">Shine in your groups and profile!</p>
           <div className="grid grid-cols-3 gap-3 min-w-0 w-full">
             {PROFILE_FRAMES.map((item) => {
               const rarityConf = RARITY_CONFIG[item.rarity];
@@ -386,14 +386,14 @@ export default function Store() {
                   {!isOwned(item.id) && item.price > 0 ? (
                     <button
                       onClick={() => handlePurchase(item)}
-                      className="w-full py-1.5 rounded-lg tb-btn-flat text-white text-[11px] font-bold"
+                      className="w-full py-1.5 rounded-lg tb-btn-flat text-white text-[11px] font-bold transition-transform duration-100 ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                     >
                       {item.price} 💎
                     </button>
                   ) : isOwned(item.id) && !isEquipped(item.id, "frames") ? (
                     <button
                       onClick={() => handleEquip(item)}
-                      className="w-full py-1.5 rounded-lg bg-gradient-to-r tb-btn text-white text-[11px] font-bold"
+                      className="w-full py-1.5 rounded-lg bg-gradient-to-r tb-btn text-white text-[11px] font-bold transition-transform duration-100 ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                     >
                       Equip
                     </button>
@@ -458,6 +458,48 @@ export default function Store() {
                 </div>
                 <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-orange-500/10 border border-orange-500/30">
                   <span className="text-orange-300 text-xs font-bold">+2</span>
+                  <span className="text-xs">💎</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-white/[0.03] border border-[#8a530f]/20">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-amber-500/20 flex items-center justify-center text-xl">🎯</div>
+                <div className="flex-1">
+                  <p className="text-white text-sm font-medium">Daily Quests</p>
+                  <p className="text-gray-500 text-xs">Four small quests on Home, every day</p>
+                </div>
+                <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30">
+                  <span className="text-cyan-300 text-xs font-bold">up to +45</span>
+                  <span className="text-xs">💎</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-white/[0.03] border border-[#8a530f]/20">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-purple-500/20 flex items-center justify-center text-xl">⚔️</div>
+                <div className="flex-1">
+                  <p className="text-white text-sm font-medium">Hero Challenge</p>
+                  <p className="text-gray-500 text-xs">Do your hero's challenge for today</p>
+                </div>
+                <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30">
+                  <span className="text-cyan-300 text-xs font-bold">+10</span>
+                  <span className="text-xs">💎</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-white/[0.03] border border-[#8a530f]/20">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-pink-500/20 flex items-center justify-center text-xl">🎮</div>
+                <div className="flex-1">
+                  <p className="text-white text-sm font-medium">Hero Mini-Games</p>
+                  <p className="text-gray-500 text-xs">Win a game in the Heroes tab (once per game per day)</p>
+                </div>
+                <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30">
+                  <span className="text-cyan-300 text-xs font-bold">up to +40</span>
                   <span className="text-xs">💎</span>
                 </div>
               </div>

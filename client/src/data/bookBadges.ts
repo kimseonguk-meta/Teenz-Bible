@@ -1,0 +1,81 @@
+// Book badge catalog for Trophies (Slice 6, Dec 28 2026).
+// Chapter counts are baked in (66 books, 1,189 chapters) so the Trophies
+// tab does not have to import the full Bible text bundle just to draw
+// badge progress. Emoji match the Bible tab book tiles.
+export interface BookBadge {
+  book: string;
+  chapters: number;
+  emoji: string;
+  testament: "OT" | "NT";
+}
+
+export const BOOK_BADGES: BookBadge[] = [
+  { book: "Genesis", chapters: 50, emoji: "🌍", testament: "OT" },
+  { book: "Exodus", chapters: 40, emoji: "🔥", testament: "OT" },
+  { book: "Leviticus", chapters: 27, emoji: "📜", testament: "OT" },
+  { book: "Numbers", chapters: 36, emoji: "🏜️", testament: "OT" },
+  { book: "Deuteronomy", chapters: 34, emoji: "📖", testament: "OT" },
+  { book: "Joshua", chapters: 24, emoji: "⚔️", testament: "OT" },
+  { book: "Judges", chapters: 21, emoji: "🛡️", testament: "OT" },
+  { book: "Ruth", chapters: 4, emoji: "💕", testament: "OT" },
+  { book: "1 Samuel", chapters: 31, emoji: "👑", testament: "OT" },
+  { book: "2 Samuel", chapters: 24, emoji: "👑", testament: "OT" },
+  { book: "1 Kings", chapters: 22, emoji: "🏛️", testament: "OT" },
+  { book: "2 Kings", chapters: 25, emoji: "🏛️", testament: "OT" },
+  { book: "1 Chronicles", chapters: 29, emoji: "📋", testament: "OT" },
+  { book: "2 Chronicles", chapters: 36, emoji: "📋", testament: "OT" },
+  { book: "Ezra", chapters: 10, emoji: "🏗️", testament: "OT" },
+  { book: "Nehemiah", chapters: 13, emoji: "🧱", testament: "OT" },
+  { book: "Esther", chapters: 10, emoji: "👸", testament: "OT" },
+  { book: "Job", chapters: 42, emoji: "💔", testament: "OT" },
+  { book: "Psalms", chapters: 150, emoji: "🎵", testament: "OT" },
+  { book: "Proverbs", chapters: 31, emoji: "🧠", testament: "OT" },
+  { book: "Ecclesiastes", chapters: 12, emoji: "🤔", testament: "OT" },
+  { book: "Song of Solomon", chapters: 8, emoji: "❤️", testament: "OT" },
+  { book: "Isaiah", chapters: 66, emoji: "🕊️", testament: "OT" },
+  { book: "Jeremiah", chapters: 52, emoji: "😢", testament: "OT" },
+  { book: "Lamentations", chapters: 5, emoji: "😭", testament: "OT" },
+  { book: "Ezekiel", chapters: 48, emoji: "👁️", testament: "OT" },
+  { book: "Daniel", chapters: 12, emoji: "🦁", testament: "OT" },
+  { book: "Hosea", chapters: 14, emoji: "💍", testament: "OT" },
+  { book: "Joel", chapters: 3, emoji: "🦗", testament: "OT" },
+  { book: "Amos", chapters: 9, emoji: "⚖️", testament: "OT" },
+  { book: "Obadiah", chapters: 1, emoji: "⛰️", testament: "OT" },
+  { book: "Jonah", chapters: 4, emoji: "🐋", testament: "OT" },
+  { book: "Micah", chapters: 7, emoji: "🌾", testament: "OT" },
+  { book: "Nahum", chapters: 3, emoji: "🌊", testament: "OT" },
+  { book: "Habakkuk", chapters: 3, emoji: "❓", testament: "OT" },
+  { book: "Zephaniah", chapters: 3, emoji: "🌅", testament: "OT" },
+  { book: "Haggai", chapters: 2, emoji: "🏠", testament: "OT" },
+  { book: "Zechariah", chapters: 14, emoji: "🌟", testament: "OT" },
+  { book: "Malachi", chapters: 4, emoji: "📬", testament: "OT" },
+  { book: "Matthew", chapters: 28, emoji: "✝️", testament: "NT" },
+  { book: "Mark", chapters: 16, emoji: "🦁", testament: "NT" },
+  { book: "Luke", chapters: 24, emoji: "📜", testament: "NT" },
+  { book: "John", chapters: 21, emoji: "🕊️", testament: "NT" },
+  { book: "Acts", chapters: 28, emoji: "🔥", testament: "NT" },
+  { book: "Romans", chapters: 16, emoji: "⚖️", testament: "NT" },
+  { book: "1 Corinthians", chapters: 16, emoji: "💌", testament: "NT" },
+  { book: "2 Corinthians", chapters: 13, emoji: "💪", testament: "NT" },
+  { book: "Galatians", chapters: 6, emoji: "🔓", testament: "NT" },
+  { book: "Ephesians", chapters: 6, emoji: "🛡️", testament: "NT" },
+  { book: "Philippians", chapters: 4, emoji: "😊", testament: "NT" },
+  { book: "Colossians", chapters: 4, emoji: "👑", testament: "NT" },
+  { book: "1 Thessalonians", chapters: 5, emoji: "⌛", testament: "NT" },
+  { book: "2 Thessalonians", chapters: 3, emoji: "⚡", testament: "NT" },
+  { book: "1 Timothy", chapters: 6, emoji: "📋", testament: "NT" },
+  { book: "2 Timothy", chapters: 4, emoji: "🏃", testament: "NT" },
+  { book: "Titus", chapters: 3, emoji: "🏝️", testament: "NT" },
+  { book: "Philemon", chapters: 1, emoji: "🤝", testament: "NT" },
+  { book: "Hebrews", chapters: 13, emoji: "🏛️", testament: "NT" },
+  { book: "James", chapters: 5, emoji: "🔨", testament: "NT" },
+  { book: "1 Peter", chapters: 5, emoji: "🪨", testament: "NT" },
+  { book: "2 Peter", chapters: 3, emoji: "🔭", testament: "NT" },
+  { book: "1 John", chapters: 5, emoji: "❤️", testament: "NT" },
+  { book: "2 John", chapters: 1, emoji: "📝", testament: "NT" },
+  { book: "3 John", chapters: 1, emoji: "🤗", testament: "NT" },
+  { book: "Jude", chapters: 1, emoji: "⚔️", testament: "NT" },
+  { book: "Revelation", chapters: 22, emoji: "🌟", testament: "NT" },
+];
+
+export const TOTAL_CHAPTERS = 1189;

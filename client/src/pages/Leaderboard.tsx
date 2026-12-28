@@ -180,7 +180,7 @@ const TIME_FILTERS: { key: TimeFilter; label: string }[] = [
 
 type MainTab = "mygroups" | "global";
 
-export default function Leaderboard() {
+export default function Leaderboard({ embedded = false }: { embedded?: boolean }) {
   const [mainTab, setMainTab] = useState<MainTab>("mygroups");
   const [sortBy, setSortBy] = useState<SortBy>("chapters");
   const [timeFilter, setTimeFilter] = useState<TimeFilter>("week");
@@ -377,7 +377,7 @@ export default function Leaderboard() {
   const hasGroups = userGroups.length > 0;
 
   return (
-    <div className="px-4 pt-6 space-y-4 pb-4">
+    <div className={embedded ? "space-y-4 pt-4 pb-4" : "px-4 pt-6 space-y-4 pb-4"}>
       {/* Mini Profile Card */}
       {selectedMember && (
         <MiniProfileCard
@@ -387,12 +387,15 @@ export default function Leaderboard() {
         />
       )}
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <button className="tb-soft-button h-11 w-11 text-xl">←</button>
-        <img src="/art-assets/mockup/title-ranking.webp" alt="Ranking" className="w-[260px] drop-shadow-[0_10px_12px_rgba(0,0,0,0.55)]" />
-        <button className="tb-soft-button h-11 w-11 text-xl">ⓘ</button>
-      </div>
+      {/* Header — hidden when embedded in Trophies (Slice 6): the tab is
+          Trophies now, and group ranking lives in its Groups segment. */}
+      {!embedded && (
+        <div className="flex items-center justify-between">
+          <button className="tb-soft-button h-11 w-11 text-xl">←</button>
+          <img src="/art-assets/mockup/title-ranking.webp" alt="Ranking" className="w-[260px] drop-shadow-[0_10px_12px_rgba(0,0,0,0.55)]" />
+          <button className="tb-soft-button h-11 w-11 text-xl">ⓘ</button>
+        </div>
+      )}
 
       {/* Main Tabs: My Groups | Global */}
       <div className="neon-card grid grid-cols-2 gap-1 p-1">
@@ -423,7 +426,7 @@ export default function Leaderboard() {
         <div className="text-center py-8 space-y-3">
           <span className="text-5xl">👥</span>
           <p className="text-gray-300 text-sm font-medium">You haven't joined any groups yet.</p>
-          <p className="text-gray-500 text-xs">Join a group from your Profile to see group rankings!</p>
+          <p className="text-gray-500 text-xs">Read with friends: join a group from your Profile!</p>
           <a href="/profile" className="inline-block mt-2 px-5 py-2.5 rounded-full bg-gradient-to-r from-teal-500 to-teal-600 text-white text-sm font-bold active:scale-95 transition-transform shadow-[0_4px_15px_rgba(78,205,196,0.3)]">
             Go to Profile →
           </a>

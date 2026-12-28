@@ -20,10 +20,10 @@ const navItems = [
     match: (p: string) => p === "/heroes" || p.startsWith("/heroes/"),
   },
   {
-    path: "/leaderboard",
-    label: "Ranking",
+    path: "/trophies",
+    label: "Trophies",
     icon: "ranking",
-    match: (p: string) => p === "/leaderboard",
+    match: (p: string) => p === "/trophies" || p === "/leaderboard",
   },
   { path: "/store", label: "Store", icon: "store", match: (p: string) => p === "/store" },
   {
