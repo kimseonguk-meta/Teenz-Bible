@@ -32,6 +32,12 @@ import {
   toggleAmenToday,
 } from "@/lib/homeState";
 import {
+  getMyHero,
+  isChallengeDoneToday,
+  markChallengeDoneToday,
+  todaysChallenge,
+} from "@/lib/heroState";
+import {
   isNativeApp as isNativeAppForReminders,
   wasReminderAsked,
   requestReminderPermission,
@@ -236,6 +242,90 @@ const memeUrls = [
 function getDailyMemeFilename(): string {
   const dayOfYear = Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000);
   return memeUrls[dayOfYear % memeUrls.length];
+}
+
+// ─── Hero companion (Slice 4) ────────────────────────────────────────────────
+// Your unlocked hero walks with you: key verse + one real-life challenge a
+// day. "I did it" is self-reported (the app cannot see real life) and pays
+// +10 gems once a day through economy, whatever hero is chosen.
+function HeroCompanionCard({ onNavigate }: { onNavigate: (p: string) => void }) {
+  const hero = getMyHero();
+  const [, setTick] = useState(0);
+  if (!hero) {
+    return (
+      <button
+        onClick={() => onNavigate("/heroes")}
+        className={`tb-panel tb-panel-glow flex w-full items-center gap-3.5 p-4 text-left ${PRESS}`}
+        aria-label="Pick your hero"
+        data-testid="hero-pick-card"
+      >
+        <span className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-full bg-amber-400/15 text-3xl ring-1 ring-amber-300/40" aria-hidden>
+          ⚔️
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-black text-white">Pick your hero</span>
+          <span className="block text-xs font-bold text-white/50">Read a hero's story to unlock them + their games</span>
+        </span>
+        <span className="text-lg font-black text-amber-200" aria-hidden>›</span>
+      </button>
+    );
+  }
+  const done = isChallengeDoneToday();
+  const challenge = todaysChallenge(hero);
+  return (
+    <section
+      className="relative overflow-hidden rounded-[24px] p-4 ring-1 ring-white/15"
+      style={{ background: hero.gradient }}
+      aria-label={`${hero.name} is with you today`}
+      data-testid="hero-companion-card"
+    >
+      <div className="absolute -right-3 -top-5 text-[88px] leading-none opacity-20 select-none" aria-hidden>
+        {hero.emoji}
+      </div>
+      <div className="relative flex items-start gap-3.5">
+        <button
+          onClick={() => onNavigate("/heroes")}
+          className={`flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-full bg-black/25 text-3xl ring-2 ring-amber-300/70 ${PRESS}`}
+          aria-label={`Open ${hero.name}`}
+        >
+          {hero.emoji}
+        </button>
+        <div className="min-w-0 flex-1">
+          <p className="text-[15px] font-black leading-tight text-white">{hero.name} is with you today</p>
+          <p className="mt-0.5 text-[13px] font-bold leading-snug text-white/85">
+            “{hero.verse}” <span className="text-white/55">· {hero.verseRef}</span>
+          </p>
+          <p className="mt-2.5 text-[13px] font-black leading-snug text-amber-100">
+            🎯 {challenge}
+          </p>
+          {done ? (
+            <span className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-emerald-400 px-3.5 py-1.5 text-[13px] font-black text-emerald-950">
+              ✓ Done today
+            </span>
+          ) : (
+            <button
+              onClick={() => {
+                markChallengeDoneToday(hero.id);
+                const result = claimQuestReward("hero-challenge", 10);
+                if (navigator.vibrate) navigator.vibrate([40, 30, 60]);
+                queuedToast.success(
+                  result.awarded > 0
+                    ? `${hero.emoji} ${hero.name} is proud of you! +${result.awarded} 💎`
+                    : `${hero.emoji} Done! (daily gem cap reached)`,
+                  { duration: 3000, style: { bottom: "5rem" } },
+                );
+                setTick((t) => t + 1);
+              }}
+              className={`tb-btn mt-2.5 px-5 py-2 text-sm ${PRESS}`}
+              data-testid="hero-challenge-done"
+            >
+              I did it · +10 💎
+            </button>
+          )}
+        </div>
+      </div>
+    </section>
+  );
 }
 
 export default function Home() {
@@ -512,6 +602,9 @@ export default function Home() {
           </span>
         </div>
       </button>
+
+      {/* Hero companion — verse + today's challenge */}
+      <HeroCompanionCard onNavigate={setLocation} />
 
       {/* Today's Quests */}
       <section aria-label="Today's Quests">

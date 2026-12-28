@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import { createGroup, joinGroup, leaveGroup, renameGroup, removeMember, getLocalGroups, fetchGroupMeta, fetchGroupMembers, isGroupAdmin, fetchAllAvailableGroups, type GroupMeta, type GroupMembership } from "@/lib/groups";
 import type { LeaderboardMember } from "@/lib/firebase";
+import { getMyHero, unlockedHeroes } from "@/lib/heroState";
 
 function getPlayerName() {
   return localStorage.getItem("playerName") || "Player";
@@ -704,6 +705,42 @@ export default function Profile() {
           </div>
         </div>
       )}
+
+      {/* MY HERO banner (Slice 4) */}
+      {(() => {
+        const myHero = getMyHero();
+        const unlocked = unlockedHeroes().length;
+        return (
+          <button
+            onClick={() => setLocation("/heroes")}
+            className="relative w-full overflow-hidden rounded-[24px] p-4 text-left ring-1 ring-white/15 transition-transform duration-100 ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+            style={{ background: myHero ? myHero.gradient : "linear-gradient(140deg,#292524,#44403c 55%,#1c1917)" }}
+            aria-label={myHero ? `My hero ${myHero.name}. Open Heroes.` : "Pick your hero. Open Heroes."}
+            data-testid="profile-hero-banner"
+          >
+            <span className="absolute -right-2 -top-4 text-[76px] leading-none opacity-20 select-none" aria-hidden>
+              {myHero ? myHero.emoji : "⚔️"}
+            </span>
+            <span className="relative flex items-center gap-3.5">
+              <span className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-full bg-black/25 text-3xl ring-2 ring-amber-300/70" aria-hidden>
+                {myHero ? myHero.emoji : "⚔️"}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[10px] font-black uppercase tracking-[0.18em] text-amber-200">My Hero</span>
+                <span className="block truncate text-lg font-black leading-tight text-white">
+                  {myHero ? myHero.name : "Pick your hero"}
+                </span>
+                <span className="block text-xs font-bold text-white/65">
+                  {myHero ? `“${myHero.verse}”` : "Read a hero's story to unlock them"}
+                  {" · "}
+                  {unlocked} of 12 unlocked
+                </span>
+              </span>
+              <span className="text-lg font-black text-white/80" aria-hidden>›</span>
+            </span>
+          </button>
+        );
+      })()}
 
       {/* Avatar Section */}
       <div className="flex flex-col items-center">

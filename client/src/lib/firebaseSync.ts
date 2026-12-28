@@ -23,6 +23,7 @@ import { getReadingStreak } from "./readingReminders";
 import { toLocalDateKey } from "./utils";
 import { getEconomy, saveEconomy, mergeEconomy, type EconomyState } from "./economy";
 import { getHomeState, saveHomeState, mergeHomeState, type HomeState } from "./homeState";
+import { getHeroState, saveHeroState, mergeHeroState, type HeroState } from "./heroState";
 
 // ─── Types ──────────────────────────────────────────────────────
 interface UserDataSnapshot {
@@ -84,6 +85,9 @@ interface UserDataSnapshot {
   // Home state (Slice 2): last finished chapter, meme collection, Amen
   // days. Optional so old snapshots still parse. Union-merged.
   homeState?: HomeState;
+  // Hero state (Slice 4): my hero, challenge days, game best scores.
+  // Optional so old snapshots still parse. Monotonic merge.
+  heroState?: HeroState;
   // Metadata
   lastSyncedAt: number;
   version: number;
@@ -235,6 +239,7 @@ function collectLocalData(): UserDataSnapshot {
   const economy = getEconomy();
   const chapterReadDates = safeParseJSON<string[]>("chapterReadDates", []);
   const homeState = getHomeState();
+  const heroState = getHeroState();
 
   return {
     profile,
@@ -250,6 +255,7 @@ function collectLocalData(): UserDataSnapshot {
     economy,
     chapterReadDates,
     homeState,
+    heroState,
     // The upload timestamp must be >= the last local mutation this snapshot
     // includes; otherwise a later download would (correctly, by the recency
     // rule) treat this snapshot as stale and refuse it.
@@ -370,6 +376,10 @@ function applyDataToLocal(data: UserDataSnapshot) {
   // Home state: monotonic union merge.
   if (data.homeState) {
     saveHomeState(mergeHomeState(getHomeState(), data.homeState), false);
+  }
+  // Hero state: monotonic merge (best scores max, latest hero pick wins).
+  if (data.heroState) {
+    saveHeroState(mergeHeroState(getHeroState(), data.heroState), false);
   }
 }
 
@@ -675,6 +685,14 @@ export async function syncFromFirebase(): Promise<boolean> {
             anyMerged = true;
           }
         }
+        if (remoteData.heroState) {
+          const before = JSON.stringify(getHeroState());
+          const mergedHero = mergeHeroState(getHeroState(), remoteData.heroState);
+          if (JSON.stringify(mergedHero) !== before) {
+            saveHeroState(mergedHero, false);
+            anyMerged = true;
+          }
+        }
       } catch {}
 
       if (anyMerged) {
@@ -790,6 +808,11 @@ async function smartSyncToFirebase(): Promise<boolean> {
     if (remoteData?.homeState) {
       localData.homeState = mergeHomeState(localData.homeState || getHomeState(), remoteData.homeState);
       saveHomeState(localData.homeState, false);
+    }
+    // Preserve remote hero state (best scores, hero pick) before uploading.
+    if (remoteData?.heroState) {
+      localData.heroState = mergeHeroState(localData.heroState || getHeroState(), remoteData.heroState);
+      saveHeroState(localData.heroState, false);
     }
 
     // Now upload the merged data

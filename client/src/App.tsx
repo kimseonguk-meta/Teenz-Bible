@@ -51,6 +51,7 @@ function lazyWithRetry(factory: () => Promise<any>) {
 
 // Lazy load heavy pages for code splitting with retry
 const Bible = lazyWithRetry(() => import("./pages/Bible"));
+const Heroes = lazyWithRetry(() => import("./pages/Heroes"));
 const Leaderboard = lazyWithRetry(() => import("./pages/Leaderboard"));
 const Store = lazyWithRetry(() => import("./pages/Store"));
 const Profile = lazyWithRetry(() => import("./pages/Profile"));
@@ -138,6 +139,7 @@ function Router() {
             <Route path="/bible" component={Bible} />
             <Route path="/bible/:book" component={Bible} />
             <Route path="/bible/:book/:chapter" component={Bible} />
+            <Route path="/heroes" component={Heroes} />
             <Route path="/leaderboard" component={Leaderboard} />
             <Route path="/store" component={Store} />
             <Route path="/profile" component={Profile} />
