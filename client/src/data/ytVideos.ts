@@ -1,4 +1,4 @@
-// YouTube video IDs for BibleProject-style introduction videos per book
+// YouTube video IDs for the Teenz Bible channel introduction videos, one per book
 // These are embedded in-app for each Bible book's detail page
 export const ytVideos: Record<string, string> = {
   "Genesis": "5H0w2Wp8y44",

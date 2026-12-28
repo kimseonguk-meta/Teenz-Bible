@@ -108,6 +108,30 @@
   input[type="radio"]:not(:disabled) {
     @apply cursor-pointer;
   }
+  /* apple-design press feedback: every tappable surface dips slightly.
+     Tailwind active:scale-* utilities still win where a screen sets its own. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href] {
+    transition: transform 100ms ease-out;
+  }
+  button:not(:disabled):active,
+  [role="button"]:not([aria-disabled="true"]):active,
+  a[href]:active {
+    transform: scale(0.97);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    button:not(:disabled),
+    [role="button"]:not([aria-disabled="true"]),
+    a[href] {
+      transition: none;
+    }
+    button:not(:disabled):active,
+    [role="button"]:not([aria-disabled="true"]):active,
+    a[href]:active {
+      transform: none;
+    }
+  }
 }
 
 @layer components {
